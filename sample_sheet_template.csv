@@ -1,0 +1,5 @@
+replicate_id,library_id,spaceranger_dir,donor,condition
+D1_Control,Run1,data/Run1,D1,Control
+D1_Treated,Run1,data/Run1,D1,Treated
+D2_Control,Run2,data/Run2,D2,Control
+D2_Treated,Run2,data/Run2,D2,Treated

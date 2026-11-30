@@ -1,5 +1,6 @@
 # =============================================================================
 # Visium HD pipeline config. Copy into your project, edit, then run:
+#   bash /path/to/visium-hd-pipeline/run_pipeline.sh config.yaml -c   # validate first
 #   bash /path/to/visium-hd-pipeline/run_pipeline.sh config.yaml
 # Relative paths are relative to THIS file. Keys you leave out use the
 # defaults in R/utils.R (default_config).
@@ -7,13 +8,14 @@
 
 project_name: My_VisiumHD_project
 output_dir: output              # results: output/<01_assign_replicates | 008um | 016um | cells>/<step>/
+# r_library: /sc/arion/projects/naiklab/ikjot/R   # Minerva lab library; leave unset / null when using renv
 seed: 1234
 species: human                  # human (MT-) or mouse (mt-)
 
 # Resolutions to analyse; each gets its own output folder and job chain
 bin_sizes: [8, 16, cells]       # "cells" = Space Ranger 4 nucleus-expanded segmentation
 
-# Sample sheet: one row per replicate. Required columns:
+# Sample sheet: one row per replicate (see sample_sheet_template.csv). Required columns:
 #   replicate_id     unique name (used in every table/plot)
 #   library_id       Space Ranger run / capture area the replicate is on
 #   spaceranger_dir  that run's outs folder (contains binned_outputs/)
@@ -45,16 +47,17 @@ clustering:
   sketch_cells: 25000           # sketched per sample (per integration group with harmony)
   pca_dims: 30
   resolutions: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2.0]
-  main_resolution: 1            # used for DE and pathways; plots and markers cover every listed resolution
+  output_resolutions: [0.2, 0.5, 1.0, 1.5]   # resolutions that get spatial maps/markers/templates (null = all 20; clustree always shows all 20)
+  main_resolution: 1.0          # used for DE and pathways; must be included in output_resolutions
   integration: auto             # auto = Harmony whenever there is more than one donor (or sample) | harmony | none
   integration_by: donor         # sample-sheet column to correct for; without it, auto corrects by replicate_id
 
-# Step 08 writes a fingerprinted annotation_template.csv for each resolution.
-# Fill broad_type, cell_state, confidence and marker/histology evidence, then
-# configure reviewed files. Missing labels remain explicitly Unannotated.
+# Step 08 writes a fingerprinted annotation_template.csv for each active resolution.
+# Fill broad_type, cell_state, confidence and marker/histology evidence (keep all 6
+# template columns), then configure reviewed files. Missing labels remain Unannotated.
 annotation:
   run: false                    # turn on once reviewed label files exist
-  mapping_files: {}             # e.g. {"8": {"0.1": metadata/labels_8_res0.1.csv, "1.0": metadata/labels_8_res1.0.csv}}
+  mapping_files: {}             # e.g. {"8": {"0.2": metadata/labels_8_res0.2.csv, "1.0": metadata/labels_8_res1.0.csv}}
   require_complete: false      # true fails if any cluster lacks a reviewed broad type
 
 markers:
@@ -76,7 +79,7 @@ banksy:
   run: true
   lambda: [0.2]                 # 0.2 ~ cell-type-like, 0.8 ~ tissue domains; list several to compare
   k_geom: [15]
-  resolutions: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2.0]
+  resolutions: [0.2, 0.5, 1.0]
 
 de:                             # pseudobulk DESeq2, replicate = unit of replication
   run: true

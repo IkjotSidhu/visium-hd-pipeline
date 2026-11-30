@@ -13,7 +13,7 @@ Runs on Minerva as a chain of LSF jobs. One config file, one command.
 
 ## Quick start
 
-**1. Make a sample sheet** — a CSV with one row per tissue piece:
+**1. Make a sample sheet** — copy `sample_sheet_template.csv` (one row per tissue piece):
 
 | replicate_id | library_id | spaceranger_dir | donor | condition |
 |---|---|---|---|---|
@@ -37,10 +37,11 @@ At minimum set `sample_sheet`, and — if several pieces share a capture area �
 `replicates: layout: left_to_right` (pieces listed in the sheet in the order they sit on
 the slide). Every option is explained in the template.
 
-**3. Run it:**
+**3. Validate and run it:**
 
 ```bash
-bash /path/to/visium-hd-pipeline/run_pipeline.sh config.yaml
+bash /path/to/visium-hd-pipeline/run_pipeline.sh config.yaml -c   # check config, paths & job plan
+bash /path/to/visium-hd-pipeline/run_pipeline.sh config.yaml      # submit LSF job chains
 ```
 
 Follow the jobs with `bjobs`; logs are in `output/logs/`. When the jobs finish,
@@ -71,16 +72,17 @@ The same folders exist for `016um/` and `cells/`.
 bash run_pipeline.sh config.yaml -t 0.1
 ```
 
-**Preview the jobs without submitting:**
+**Validate config or preview the jobs without submitting:**
 ```bash
-bash run_pipeline.sh config.yaml -n
+bash run_pipeline.sh config.yaml -c              # check config + sample sheet and print planned jobs
+bash run_pipeline.sh config.yaml -n              # print exact bsub commands
 ```
 
 **Rerun from a given step** (earlier results are reused):
 ```bash
 bash run_pipeline.sh config.yaml -s 03-10        # steps 03 to 10
-bash run_pipeline.sh config.yaml -s 04-04        # just step 04
-bash run_pipeline.sh config.yaml -s 10-10        # just rebuild index.html
+bash run_pipeline.sh config.yaml -s 04           # just step 04 (same as 04-04)
+bash run_pipeline.sh config.yaml -s 10           # just rebuild index.html
 ```
 
 **Run only some bin sizes:**
@@ -111,7 +113,7 @@ qc:
     group_cols: [condition, donor, tissue] # each summarised separately
 ```
 
-**QC metrics per cluster** — for every resolution, `<bin size>/secondary_qc/` holds a table
+**QC metrics per cluster** — for every active resolution, `<bin size>/secondary_qc/` holds a table
 and box plots of UMIs, genes and mito % per cluster (`cluster_qc_res_<r>`), for judging
 whether a cluster is low quality.
 
@@ -129,12 +131,14 @@ spotsweeper:
   cutoff: 3
 ```
 
-**Choose clustering resolutions** — the default sweeps 0.1 to 2.0 in steps of 0.1; every
-resolution gets its own UMAP, spatial maps and markers. List fewer to save time and space:
+**Choose clustering resolutions** — `resolutions` sweeps 0.1 to 2.0 on the sketch so `clustree`
+shows the full hierarchy, while `output_resolutions` picks which resolutions get full spatial
+maps, markers and annotation templates (`null` = all of `resolutions`):
 ```yaml
 clustering:
-  resolutions: [0.2, 0.5, 1, 2]
-  main_resolution: 1            # used for DE and pathways
+  resolutions: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2.0]
+  output_resolutions: [0.2, 0.5, 1.0, 1.5]
+  main_resolution: 1.0          # used for DE and pathways (must be in output_resolutions)
 ```
 
 **Spatial plots** — every bin or cell is drawn as a dot (vector in the PDFs) over the H&E,
@@ -181,10 +185,10 @@ pathways:
 ```
 
 **Apply cell-type labels** — turn on step 08 and run it once to get an
-`annotation_template.csv` per resolution (`08_annotation/res_<r>/tables/`). Copy it
-out of `output/`, fill `broad_type`, `confidence` (low/medium/high) and `evidence`,
-keep the `cluster` and `clustering_key` columns, then point the config at it and rerun
-`-s 08-10`:
+`annotation_template.csv` per active resolution (`08_annotation/res_<r>/tables/`). Copy it
+out of `output/`, fill `broad_type`, optional `cell_state`, `confidence` (low/medium/high)
+and `evidence`, keep all 6 template columns (including `cluster` and `clustering_key`),
+then point the config at it and rerun `-s 08-10`:
 ```yaml
 annotation:
   run: true
@@ -275,5 +279,5 @@ strip pages). The R packages are already in the lab R library (`r_library` in th
 ## More
 
 - [FAQ](FAQ.md) — QC choices, replicate splitting, statistics with few replicates, RCTD and HPC troubleshooting.
-- `config_template.yaml` — every option, with defaults.
-- `tests/` — quick checks after changing the code: `Rscript tests/<name>.R` (with `module load R/4.4.1`).
+- `config_template.yaml` and `sample_sheet_template.csv` — every option and sample-sheet column, with defaults.
+- `tests/` — regression suite: `Rscript tests/run_all.R` (with `module load R/4.4.1` on Minerva, or any R installation for core checks).

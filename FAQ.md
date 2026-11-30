@@ -81,8 +81,11 @@ codes** across its clusters, so first-occurrence dedup picked the wrong color. D
 palette explicitly in code rather than relying on sheet row order.
 
 **Q: How are clusters mapped to names?**
-Via an external CSV: cluster `#` → `Population` (fine, ~41 labels) → `Broad` (~24 labels).
-Keep a two-level scheme so you can deconvolve at either granularity without re-annotating.
+Step 08 writes a fingerprinted `annotation_template.csv` per active resolution with columns
+`cluster`, `broad_type`, `cell_state`, `confidence`, `evidence`, and `clustering_key`.
+Keeping both `broad_type` (coarse compartment/lineage) and `cell_state` (fine state) lets
+you review and plot at broad granularity while recording fine-grained identity alongside
+explicit confidence (`low`/`medium`/`high`) and marker/histology evidence.
 
 ## Statistical Limitations (read this before claiming significance)
 
@@ -157,9 +160,13 @@ cell-level composition differences.
 ## QC
 
 **Q: What QC thresholds should I use?**
-Defaults: **UMI ≥ 50** per 8µm bin (lab standard from past analyses) and **MT ≤ 50%**.
-`02_load_qc` reports what each filter removes per replicate and warns when conditions
-lose very different fractions (that biases composition comparisons).
+Defaults: **UMI ≥ 50** per bin/cell (`min_counts: 50`) and **no mitochondrial filter by
+default** (`max_mt_pct: 100`), paired with **SpotSweeper** local-outlier flagging
+(which labels low-UMI/low-gene/high-MT% spatial outliers without removing them) and
+per-cluster QC summaries in `secondary_qc/`. If you want a hard MT cap, `max_mt_pct: 50`
+removes only extreme near-pure-MT edge bins. `02_load_qc` reports what each filter removes
+per replicate and warns when conditions lose very different fractions (that biases
+composition comparisons).
 
 **Q: Is a mitochondrial cutoff appropriate for Visium HD? For gut tissue?**
 Not the usual 10–20% from single-cell work. In scRNA-seq, high MT% flags cells damaged
