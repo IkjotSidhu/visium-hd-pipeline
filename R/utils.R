@@ -5,6 +5,8 @@
 # Each step sources this file and calls step_setup() first.
 
 # ---- Default configuration ----
+if (!exists('%||%', mode = 'function')) `%||%` <- function(x, y) if (is.null(x)) y else x
+
 # Every key a step reads has a default here; the YAML config only needs to set
 # what differs. See config_template.yaml for documentation of each key.
 default_config <- list(
@@ -33,7 +35,8 @@ default_config <- list(
     n_variable_features = 2000,
     sketch_cells        = 25000,          # cells sketched PER LAYER (= per sample/integration group)
     pca_dims            = 30,
-    resolutions         = (1:20) / 10,
+    resolutions         = (1:20) / 10,    # full sweep computed on the sketch + shown in clustree
+    output_resolutions  = NULL,           # NULL = every resolution above; or a subset for galleries/markers/annotations
     main_resolution     = 1,
     integration         = 'auto',         # auto (Harmony when >1 donor/sample) | harmony | none
     integration_by      = 'donor'         # sample-sheet column Harmony corrects for (auto falls back to replicate_id)
@@ -45,7 +48,7 @@ default_config <- list(
   markers = list(top_n = 10, min_pct = 0.1, logfc_threshold = 0.25),
   spotsweeper = list(run = TRUE, metrics = c('umi', 'genes', 'mito'),    # step 02: label (never remove) local outliers, as a check
                      n_neighbors = 36, cutoff = 3),          # SpotSweeper package defaults
-  banksy = list(run = TRUE, lambda = 0.2, k_geom = 15, resolutions = (1:20) / 10, pca_dims = 30),
+  banksy = list(run = TRUE, lambda = 0.2, k_geom = 15, resolutions = c(0.2, 0.5, 1.0), pca_dims = 30),
   de = list(
     run            = TRUE,
     condition_col  = 'condition',
@@ -100,6 +103,8 @@ load_config <- function(config_path, bin_size = NULL) {
   cfg <- utils::modifyList(default_config, user_cfg, keep.null = TRUE)
 
   cfg$clustering$resolutions <- unlist(cfg$clustering$resolutions)
+  if (!is.null(cfg$clustering$output_resolutions))
+    cfg$clustering$output_resolutions <- unlist(cfg$clustering$output_resolutions)
   cfg$banksy$resolutions <- unlist(cfg$banksy$resolutions)
   cfg$spotsweeper$metrics <- unlist(cfg$spotsweeper$metrics)
 
@@ -114,7 +119,7 @@ load_config <- function(config_path, bin_size = NULL) {
 
   # Test mode (run_pipeline.sh -t): random fraction of each replicate, separate output folder
   tf <- Sys.getenv('VHD_TEST_FRACTION', '')
-  cfg$test_fraction <- if (nzchar(tf)) as.numeric(tf) else NULL
+  cfg$test_fraction <- if (nzchar(tf)) suppressWarnings(as.numeric(tf)) else NULL
   if (!is.null(cfg$test_fraction)) cfg$output_dir <- paste0(cfg$output_dir, '_test')
   cfg$sample_sheet          <- resolve(cfg$sample_sheet)
   cfg$replicates$manual_dir <- resolve(cfg$replicates$manual_dir)
@@ -133,6 +138,9 @@ load_config <- function(config_path, bin_size = NULL) {
 # Checks that would otherwise only fail hours into a job
 validate_config <- function(cfg) {
   errs <- character()
+  if (!is.null(cfg$test_fraction) &&
+      (length(cfg$test_fraction) != 1 || !is.finite(cfg$test_fraction) || cfg$test_fraction <= 0 || cfg$test_fraction > 1))
+    errs <- c(errs, 'VHD_TEST_FRACTION (-t) must be a finite fraction in (0, 1] (e.g. 0.1 for 10%)')
   if (is.null(cfg$sample_sheet) || !file.exists(cfg$sample_sheet))
     errs <- c(errs, paste('sample_sheet not found:', cfg$sample_sheet))
   if (!all(as.character(unlist(cfg$bin_sizes)) %in% c('8', '16', 'cells')))
@@ -148,10 +156,27 @@ validate_config <- function(cfg) {
     if (!is.numeric(values) || !length(values) || any(!is.finite(values) | values <= 0) || anyDuplicated(values))
       errs <- c(errs, 'Clustering/BANKSY resolutions must be unique positive finite numbers')
   }
-  if (!cfg$clustering$main_resolution %in% cfg$clustering$resolutions)
-    errs <- c(errs, 'clustering$main_resolution must be one of clustering$resolutions')
+  if (!is.null(cfg$clustering$output_resolutions)) {
+    out_res <- unlist(cfg$clustering$output_resolutions)
+    if (!is.numeric(out_res) || !length(out_res) || any(!is.finite(out_res) | out_res <= 0) || anyDuplicated(out_res))
+      errs <- c(errs, 'clustering$output_resolutions must be unique positive finite numbers')
+    else if (!all(out_res %in% cfg$clustering$resolutions))
+      errs <- c(errs, 'clustering$output_resolutions must be a subset of clustering$resolutions')
+  }
+  if (!cfg$clustering$main_resolution %in% active_resolutions(cfg))
+    errs <- c(errs, 'clustering$main_resolution must be included in active clustering resolutions')
   if (!cfg$clustering$integration %in% c('auto', 'harmony', 'none'))
     errs <- c(errs, 'clustering$integration must be auto, harmony or none')
+  if (isTRUE(cfg$spotsweeper$run)) {
+    if (!length(cfg$spotsweeper$metrics) || !all(cfg$spotsweeper$metrics %in% c('umi', 'genes', 'mito')))
+      errs <- c(errs, 'spotsweeper$metrics may only contain umi, genes and mito')
+    if (!is.numeric(cfg$spotsweeper$n_neighbors) || length(cfg$spotsweeper$n_neighbors) != 1 ||
+        !is.finite(cfg$spotsweeper$n_neighbors) || cfg$spotsweeper$n_neighbors < 1 || cfg$spotsweeper$n_neighbors %% 1 != 0)
+      errs <- c(errs, 'spotsweeper$n_neighbors must be a positive integer')
+    if (!is.numeric(cfg$spotsweeper$cutoff) || length(cfg$spotsweeper$cutoff) != 1 ||
+        !is.finite(cfg$spotsweeper$cutoff) || cfg$spotsweeper$cutoff <= 0)
+      errs <- c(errs, 'spotsweeper$cutoff must be a positive finite number')
+  }
   if (isTRUE(cfg$rctd$run) && (is.null(cfg$rctd$reference_rds) || !file.exists(cfg$rctd$reference_rds)))
     errs <- c(errs, 'rctd$reference_rds must exist when rctd$run is true')
 
@@ -187,6 +212,19 @@ validate_config <- function(cfg) {
       dirs <- unique(ifelse(grepl('^/', ss$spaceranger_dir), ss$spaceranger_dir, file.path(cfg$base_dir, ss$spaceranger_dir)))
       bad <- dirs[!dir.exists(file.path(dirs, 'binned_outputs'))]
       if (length(bad)) errs <- c(errs, paste('no binned_outputs/ in:', paste(bad, collapse = ', ')))
+    }
+    if (cfg$replicates$layout == 'manual' && !is.null(cfg$replicates$manual_dir) &&
+        dir.exists(cfg$replicates$manual_dir) && 'library_id' %in% colnames(ss)) {
+      for (lib in unique(ss$library_id)) {
+        mpath <- file.path(cfg$replicates$manual_dir, paste0(lib, '.csv'))
+        if (!file.exists(mpath)) {
+          errs <- c(errs, paste('manual replicate file missing:', mpath))
+        } else {
+          hdr <- names(utils::read.csv(mpath, nrows = 1, check.names = FALSE))
+          if (!all(c('barcode', 'replicate_id') %in% hdr))
+            errs <- c(errs, paste0(mpath, ' must contain columns barcode and replicate_id'))
+        }
+      }
     }
     if (layout_splits(cfg) == FALSE && any(duplicated(ss$library_id)))
       errs <- c(errs, 'several replicates share a library_id but replicates$layout is none')
@@ -267,8 +305,9 @@ step_setup <- function(step) {
   if (length(args) < 1) stop('Usage: Rscript steps/', step, '.R <config.yaml> [8|16|cells]', call. = FALSE)
   cfg <- load_config(args[1], bin_size = if (length(args) > 1 && step != '10_report') args[2] else NULL)
 
-  # Project R library (compiled against the Rocky9 R/4.4.1 module)
-  if (!is.null(cfg$r_library)) .libPaths(c(cfg$r_library, .libPaths()))
+  # Project R library (compiled against the Rocky9 R/4.4.1 module); skipped when absent (e.g. renv)
+  if (!is.null(cfg$r_library) && nzchar(cfg$r_library) && dir.exists(cfg$r_library))
+    .libPaths(c(cfg$r_library, .libPaths()))
   suppressPackageStartupMessages({
     library(Seurat)
     library(tidyverse)
@@ -417,19 +456,32 @@ run_spotsweeper <- function(md, cfg, sheet) {
                   direction = c('lower', 'lower', 'higher'), label = unname(spotsweeper_labels[c('umi', 'genes', 'mito')])) |>
     filter(key %in% ss$metrics)
   md <- md |> mutate(percent.mt = replace_na(percent.mt, 0))            # mito % is NA for bins with no counts
-  spe <- SpatialExperiment::SpatialExperiment(
-    colData = S4Vectors::DataFrame(md |> select(cell, replicate_id, x_fullres, y_fullres, all_of(tests$column)), row.names = md$cell),
-    spatialCoordsNames = c('x_fullres', 'y_fullres'))
-  for (i in seq_len(nrow(tests)))
-    spe <- SpotSweeper::localOutliers(spe, metric = tests$column[i], direction = tests$direction[i], n_neighbors = ss$n_neighbors,
-                                      samples = 'replicate_id', log = TRUE, cutoff = ss$cutoff)
-  cd <- as.data.frame(SummarizedExperiment::colData(spe))[md$cell, ]     # localOutliers reorders by strip
+  rep_counts <- table(md$replicate_id)
+  small_reps <- names(rep_counts)[rep_counts <= ss$n_neighbors]
+  if (length(small_reps))
+    log_msg(cfg, 'SpotSweeper: skipping strips with <= ', ss$n_neighbors, ' units: ', paste(small_reps, collapse = ', '))
+  md_elig <- md |> filter(!replicate_id %in% small_reps)
 
   # One z-score and one flag column per metric, a combined flag and a single label for maps
   flags <- md |> select(cell, replicate_id, library_id)
   for (i in seq_len(nrow(tests))) {
-    flags[[paste0('spotsweeper_', tests$key[i], '_z')]]    <- cd[[paste0(tests$column[i], '_z')]]
-    flags[[paste0('spotsweeper_', tests$key[i], '_flag')]] <- cd[[paste0(tests$column[i], '_outliers')]]
+    flags[[paste0('spotsweeper_', tests$key[i], '_z')]]    <- NA_real_
+    flags[[paste0('spotsweeper_', tests$key[i], '_flag')]] <- FALSE
+  }
+  if (nrow(md_elig)) {
+    spe <- SpatialExperiment::SpatialExperiment(
+      colData = S4Vectors::DataFrame(md_elig |> select(cell, replicate_id, x_fullres, y_fullres, all_of(tests$column)),
+                                     row.names = md_elig$cell),
+      spatialCoordsNames = c('x_fullres', 'y_fullres'))
+    for (i in seq_len(nrow(tests)))
+      spe <- SpotSweeper::localOutliers(spe, metric = tests$column[i], direction = tests$direction[i], n_neighbors = ss$n_neighbors,
+                                        samples = 'replicate_id', log = TRUE, cutoff = ss$cutoff)
+    cd <- as.data.frame(SummarizedExperiment::colData(spe))[md_elig$cell, ]     # localOutliers reorders by strip
+    elig_idx <- match(md_elig$cell, flags$cell)
+    for (i in seq_len(nrow(tests))) {
+      flags[[paste0('spotsweeper_', tests$key[i], '_z')]][elig_idx]    <- cd[[paste0(tests$column[i], '_z')]]
+      flags[[paste0('spotsweeper_', tests$key[i], '_flag')]][elig_idx] <- cd[[paste0(tests$column[i], '_outliers')]]
+    }
   }
   flag_cols <- paste0('spotsweeper_', tests$key, '_flag')
   n_flags <- rowSums(as.matrix(flags[flag_cols]))
@@ -457,21 +509,24 @@ run_spotsweeper <- function(md, cfg, sheet) {
   ggsave(fig_path(out, 'spotsweeper_flagged_by_strip.pdf'), p_strip, width = 10, height = 4)
   ggsave(fig_path(out, 'spotsweeper_flagged_by_strip.png'), p_strip, width = 10, height = 4, dpi = 150)
 
-  # z-score histograms per strip and metric, with the cutoff
+  # z-score histograms per strip and metric, with the cutoff (only when finite z-scores exist)
   zl <- flags |> pivot_longer(ends_with('_z'), names_to = 'key', values_to = 'z') |>
+    filter(is.finite(z)) |>
     mutate(key = sub('spotsweeper_(.*)_z', '\\1', key)) |>
     left_join(tests |> select(key, label), by = 'key') |> mutate(label = factor(label, levels = tests$label))
-  cut_lines <- tests |> mutate(z = if_else(direction == 'lower', -ss$cutoff, ss$cutoff), label = factor(label, levels = tests$label))
-  p_z <- ggplot(zl, aes(z)) +
-    geom_histogram(bins = 100, fill = 'grey40') +
-    geom_vline(data = cut_lines, aes(xintercept = z), colour = highlight[['sig']]) +
-    scale_y_continuous(trans = 'log1p', breaks = c(0, 10, 100, 1000, 1e4, 1e5)) +
-    facet_grid(replicate_id ~ label, scales = 'free_x') +
-    labs(title = paste0('SpotSweeper robust z-scores vs ', ss$n_neighbors, ' nearest neighbours (red line = cutoff ', ss$cutoff, ')'),
-         x = 'Robust z-score of log1p(metric)', y = 'Units (log scale)') +
-    theme_classic()
-  ggsave(fig_path(out, 'spotsweeper_zscores.pdf'), p_z, width = 11, height = 9)
-  ggsave(fig_path(out, 'spotsweeper_zscores.png'), p_z, width = 11, height = 9, dpi = 150)
+  if (nrow(zl)) {
+    cut_lines <- tests |> mutate(z = if_else(direction == 'lower', -ss$cutoff, ss$cutoff), label = factor(label, levels = tests$label))
+    p_z <- ggplot(zl, aes(z)) +
+      geom_histogram(bins = 100, fill = 'grey40') +
+      geom_vline(data = cut_lines, aes(xintercept = z), colour = highlight[['sig']]) +
+      scale_y_continuous(trans = 'log1p', breaks = c(0, 10, 100, 1000, 1e4, 1e5)) +
+      facet_grid(replicate_id ~ label, scales = 'free_x') +
+      labs(title = paste0('SpotSweeper robust z-scores vs ', ss$n_neighbors, ' nearest neighbours (red line = cutoff ', ss$cutoff, ')'),
+           x = 'Robust z-score of log1p(metric)', y = 'Units (log scale)') +
+      theme_classic()
+    ggsave(fig_path(out, 'spotsweeper_zscores.pdf'), p_z, width = 11, height = 9)
+    ggsave(fig_path(out, 'spotsweeper_zscores.png'), p_z, width = 11, height = 9, dpi = 150)
+  }
 
   # Maps of the flags over the H&E (per capture area and per strip)
   levels_ss <- c('not flagged', tests$label, 'multiple')
@@ -826,7 +881,8 @@ rctd_reference_inputs <- function(ref_obj, assay, celltype_col) {
 }
 
 # ---- Output modules ----
-.pipeline_dir <- normalizePath(file.path(dirname(sys.frame(1)$ofile), '..'))
+.source_file <- tail(unlist(lapply(sys.frames(), \(f) f$ofile)), 1)
+.pipeline_dir <- normalizePath(if (length(.source_file)) file.path(dirname(.source_file), '..') else '.')
 source(file.path(.pipeline_dir, 'R', 'outputs.R'))
 
 source(file.path(.pipeline_dir, 'R', 'qc_reports.R'))

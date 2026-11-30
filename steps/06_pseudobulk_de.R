@@ -183,15 +183,22 @@ write_csv(summary_tbl, tab_path(cfg, 'pseudobulk_de_summary.csv'))
 
 # ---- Volcano: whole tissue ----
 if (!is.null(results_all$all_bins) && any(!is.na(results_all$all_bins$padj))) {
+  unstratified <- all(results_all$all_bins$strata_support == 'no_stratification')
   vdf <- results_all$all_bins |>
     filter(!is.na(padj)) |>
-    mutate(class = case_when(padj < 0.05 & consistent_across_strata ~ 'padj < 0.05, consistent',
-                             padj < 0.05 ~ 'padj < 0.05', TRUE ~ 'n.s.'))
+    mutate(class = if (unstratified) {
+      if_else(padj < 0.05, 'padj < 0.05', 'n.s.')
+    } else {
+      case_when(padj < 0.05 & consistent_across_strata ~ 'padj < 0.05, consistent',
+                padj < 0.05 ~ 'padj < 0.05', TRUE ~ 'n.s.')
+    })
+  pal_v <- if (unstratified) c('padj < 0.05' = highlight[['sig']], 'n.s.' = highlight[['ns']]) else
+    c('padj < 0.05, consistent' = highlight[['sig']], 'padj < 0.05' = highlight[['weak']], 'n.s.' = highlight[['ns']])
   lab <- vdf |> filter(padj < 0.05) |> group_by(sign(log2FoldChange)) |> slice_min(padj, n = 10)
   p_v <- ggplot(vdf, aes(log2FoldChange, -log10(pvalue), colour = class)) +
     ggrastr::rasterise(geom_point(size = 0.6), dpi = 300) +
     geom_text(data = lab, aes(label = gene), size = 2.5, colour = 'black', vjust = -0.6, check_overlap = TRUE) +
-    scale_colour_manual(values = c('padj < 0.05, consistent' = highlight[['sig']], 'padj < 0.05' = highlight[['weak']], 'n.s.' = highlight[['ns']])) +
+    scale_colour_manual(values = pal_v) +
     facet_wrap(~ contrast) +
     labs(title = 'Pseudobulk DE - whole tissue', subtitle = unique(vdf$design), colour = NULL) +
     theme_classic()

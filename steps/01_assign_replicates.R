@@ -95,8 +95,17 @@ for (lib in unique(sheet$library_id)) {
            bx = floor(x_um / rp$block_um), by = floor(y_um / rp$block_um))
 
   if (rp$layout == 'manual') {
-    # Manual labels (8 um barcodes); bins not listed stay unassigned
-    manual <- read_csv(file.path(rp$manual_dir, paste0(lib, '.csv')), show_col_types = FALSE)
+    # Manual labels (8 um barcodes); blank/NA or unlisted bins stay unassigned
+    manual <- read_csv(file.path(rp$manual_dir, paste0(lib, '.csv')),
+                       col_types = cols(.default = col_character()), show_col_types = FALSE)
+    if (!all(c('barcode', 'replicate_id') %in% names(manual)))
+      stop(lib, ': manual CSV must contain columns barcode and replicate_id')
+    manual <- manual |>
+      mutate(replicate_id = trimws(replicate_id),
+             replicate_id = if_else(is.na(replicate_id) | !nzchar(replicate_id), NA_character_, replicate_id)) |>
+      filter(!is.na(replicate_id))
+    if (anyDuplicated(manual$barcode))
+      stop(lib, ': duplicate assigned barcodes in manual replicate CSV')
     unknown <- setdiff(unique(manual$replicate_id), lib_rows$replicate_id)
     if (length(unknown)) stop(lib, ': manual replicate_id not in sample sheet: ', paste(unknown, collapse = ', '))
     bins_008 <- pos |> left_join(manual |> select(barcode, replicate_id), by = 'barcode')

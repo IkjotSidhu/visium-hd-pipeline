@@ -6,32 +6,64 @@
 #
 # Usage:
 #   bash run_pipeline.sh config.yaml                 # all steps, all resolutions
-#   bash run_pipeline.sh config.yaml -s 03-05        # only steps 03 to 05
+#   bash run_pipeline.sh config.yaml -s 03-05        # only steps 03 to 05 (-s 04 = single step)
 #   bash run_pipeline.sh config.yaml -r 8,cells      # only these resolutions
-#   bash run_pipeline.sh config.yaml -n              # dry run: print bsub commands
+#   bash run_pipeline.sh config.yaml -c              # validate config + sample sheet and show job plan
+#   bash run_pipeline.sh config.yaml -n              # dry run: print exact bsub commands
 #   bash run_pipeline.sh config.yaml -t 0.1          # test mode: 10% of each replicate -> output_test/
 # =============================================================================
 set -euo pipefail
 
+usage() {
+  sed -n '7,13s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
+}
+
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then usage; exit 0; fi
+
 PIPELINE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CONFIG="$(realpath "${1:?Usage: run_pipeline.sh config.yaml [-s 02-05] [-r 8,16,cells] [-t 0.1] [-n]}")"
+CONFIG="$(realpath "${1:?Usage: run_pipeline.sh config.yaml [-s 02-05] [-r 8,16,cells] [-t 0.1] [-c] [-n]}")"
 shift
-STEPS="01-10"; RES_FILTER=""; DRY=0; TEST=""
-while getopts "s:r:t:n" opt; do
+STEPS="01-10"; RES_FILTER=""; DRY=0; CHECK_ONLY=0; TEST=""
+while getopts "s:r:t:nch" opt; do
   case $opt in
     s) STEPS="$OPTARG" ;;
     r) RES_FILTER="$OPTARG" ;;
     t) TEST="$OPTARG" ;;
     n) DRY=1 ;;
-    *) exit 1 ;;
+    c) CHECK_ONLY=1 ;;
+    h) usage; exit 0 ;;
+    *) usage >&2; exit 1 ;;
   esac
 done
+if [[ ! "$STEPS" =~ ^[0-9]{1,2}(-[0-9]{1,2})?$ ]]; then
+  echo "ERROR: -s must be a step or range such as 04 or 03-10 (got '${STEPS}')" >&2
+  exit 1
+fi
 FIRST="${STEPS%-*}"; LAST="${STEPS#*-}"
+if (( 10#$FIRST < 1 || 10#$LAST > 10 || 10#$FIRST > 10#$LAST )); then
+  echo "ERROR: step range ${FIRST}-${LAST} must be within 01-10 with start <= end" >&2
+  exit 1
+fi
 export VHD_TEST_FRACTION="$TEST"   # read by R/utils.R (empty = full data)
 
-# Plan from the config (validated in R): one line per job = step res cores mem walltime queue project logdir
-module purge >/dev/null 2>&1; module load R/4.4.1 >/dev/null 2>&1
+# Plan from the config (validated in R): one line per job = step res cores mem walltime queue project logdir.
+# Guard `module` against nonzero returns or environments without Environment Modules.
+if command -v module >/dev/null 2>&1; then
+  module purge >/dev/null 2>&1 || true
+  module load R/4.4.1 >/dev/null 2>&1 || true
+fi
+command -v Rscript >/dev/null 2>&1 || { echo "ERROR: Rscript not found on PATH (load R/4.4.1 first)" >&2; exit 1; }
 PLAN="$(Rscript -e "source('${PIPELINE_DIR}/R/utils.R'); cat(plan_jobs(load_config('${CONFIG}'), '${FIRST}', '${LAST}', '${RES_FILTER}'), sep = '\n')")"
+
+if [[ $CHECK_ONLY -eq 1 ]]; then
+  echo "Config OK: ${CONFIG}"
+  printf '%-22s %-8s %-6s %-10s %-10s %-10s %s\n' "STEP" "RES" "CORES" "MEM_MB" "WALLTIME" "QUEUE" "PROJECT"
+  while read -r STEP RES CORES MEM WALL QUEUE PROJECT _LOGDIR; do
+    [[ -z "$STEP" ]] && continue
+    printf '%-22s %-8s %-6s %-10s %-10s %-10s %s\n' "$STEP" "$RES" "$CORES" "$MEM" "$WALL" "$QUEUE" "$PROJECT"
+  done <<< "$PLAN"
+  exit 0
+fi
 
 declare -A LAST_JOB   # last submitted job id per resolution chain
 STEP01_JOB=""

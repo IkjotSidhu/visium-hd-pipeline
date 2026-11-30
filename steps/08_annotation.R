@@ -13,7 +13,8 @@ source(file.path(dirname(sub('^--file=', '', grep('^--file=', commandArgs(FALSE)
 cfg   <- step_setup('08_annotation')
 obj   <- read_step_rds(cfg, '03_cluster')
 sheet <- read_sample_sheet(cfg)
-assert_cluster_resolutions(obj, cfg$clustering$resolutions)   # stop early if step 03 ran a different sweep
+res_list <- active_resolutions(cfg)
+assert_cluster_resolutions(obj, res_list)                     # stop early if step 03 ran a different sweep
 
 # ---- Annotation for one clustering resolution ----
 # cfg comes from resolution_cfg(), so figures/tables land in res_<r>/
@@ -89,6 +90,6 @@ run_annotation <- function(cfg) {
   step_finish(cfg)                                              # res_<r>/params_used.yaml
 }
 
-# ---- Run every clustering resolution ----
-for (r in cfg$clustering$resolutions) run_annotation(resolution_cfg(cfg, r))
+# ---- Run every active clustering resolution ----
+for (r in res_list) run_annotation(resolution_cfg(cfg, r))
 step_finish(cfg)                                                # step-level params/sessionInfo

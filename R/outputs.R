@@ -139,6 +139,11 @@ html_table <- function(tbl, max_rows = 20L) {
 
 # ---- Clustering-resolution output contexts ----
 # Bin sizes (8/16/cells) and clustering resolutions are separate dimensions.
+# `clustering$resolutions` feeds FindClusters + clustree; `output_resolutions`
+# (when non-NULL) selects the subset that gets full galleries, markers and templates.
+active_resolutions <- function(cfg) {
+  as.numeric(unlist(cfg$clustering$output_resolutions %||% cfg$clustering$resolutions))
+}
 resolution_label <- function(resolution) format(as.numeric(resolution), scientific = FALSE, trim = TRUE, nsmall = 1, digits = 12)
 cluster_column <- function(resolution) paste0('cluster_res_', format(as.numeric(resolution), scientific = FALSE, trim = TRUE, digits = 12))
 resolution_cfg <- function(cfg, resolution, create = TRUE) {

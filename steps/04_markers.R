@@ -11,12 +11,13 @@ source(file.path(dirname(sub('^--file=', '', grep('^--file=', commandArgs(FALSE)
 cfg      <- step_setup('04_markers')
 mk       <- cfg$markers
 obj      <- read_step_rds(cfg, '03_cluster')
-assert_cluster_resolutions(obj, cfg$clustering$resolutions)   # stop early if step 03 ran a different sweep
+res_list <- active_resolutions(cfg)
+assert_cluster_resolutions(obj, res_list)                     # stop early if step 03 ran a different sweep
 
 # Fingerprint of each clustering, recorded in params_used.yaml so step 08 can
 # check that marker evidence belongs to the same clustering
-keys <- setNames(lapply(cfg$clustering$resolutions, function(r) clustering_key(obj, cluster_column(r))),
-                 vapply(cfg$clustering$resolutions, resolution_label, character(1)))
+keys <- setNames(lapply(res_list, function(r) clustering_key(obj, cluster_column(r))),
+                 vapply(res_list, resolution_label, character(1)))
 
 # ---- Sketch subset with joined layers ----
 # Seurat v5: markers need a single counts/data layer
@@ -97,6 +98,6 @@ run_markers <- function(cfg) {
   step_finish(cfg)                                              # res_<r>/params_used.yaml (with clustering_key)
 }
 
-# ---- Run every clustering resolution ----
-for (r in cfg$clustering$resolutions) run_markers(resolution_cfg(cfg, r))
+# ---- Run every active clustering resolution ----
+for (r in res_list) run_markers(resolution_cfg(cfg, r))
 step_finish(cfg)                                                # step-level params/sessionInfo

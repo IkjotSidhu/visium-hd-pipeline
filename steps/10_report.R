@@ -28,6 +28,11 @@ parts <- c('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta nam
          'Working tree: ', html_escape(cfg$pipeline_worktree %||% 'unavailable'), '.</p>'),
   '<nav><a href="#study">Study</a> · <a href="#provenance">Provenance</a></nav>')
 
+fig_tag <- function(path) {
+  paste0('<figure><a href="', href(path), '"><img loading="lazy" src="', href(path),
+         '" alt="', html_escape(relative(path)), '"></a><figcaption>', html_escape(relative(path)), '</figcaption></figure>')
+}
+
 # ---- Study design and replicate assignment ----
 ss <- read_sample_sheet(cfg)
 parts <- c(parts, '<section id="study"><h2>Study design and interpretation</h2>',
@@ -37,18 +42,23 @@ notes <- c('Tissue strips and bins/cells do not increase the number of independe
 parts <- c(parts, paste0('<ul>', paste0('<li>', html_escape(notes), '</li>', collapse = ''), '</ul></section>'))
 assignment <- step_dir(cfg, '01_assign_replicates')
 if (dir.exists(assignment)) {
+  rep_summary <- file.path(assignment, 'tables', 'replicate_summary.csv')
   images <- list.files(file.path(assignment, 'figures'), pattern = '\\.png$', full.names = TRUE)
   parts <- c(parts, '<section><h2>Replicate assignment</h2>',
-             paste0('<p>', vapply(images, link, character(1)), '</p>'), '</section>')
+             if (file.exists(rep_summary)) c(paste0('<p>', link(rep_summary, 'Download replicate summary'), '</p>'),
+               html_table(read_csv(rep_summary, show_col_types = FALSE), cfg$report$max_table_rows)),
+             vapply(images, fig_tag, character(1)), '</section>')
 }
 
 # ---- One section per bin size / cells ----
-# Key summary tables shown inline when present
+# Key summary tables shown inline when present (per-resolution annotation_status is shown inside each resolution block)
 summary_files <- c('03_cluster/tables/clustering_resolution_summary.csv',
+  'secondary_qc/spotsweeper/tables/spotsweeper_summary.csv',
   '06_pseudobulk_de/tables/pseudobulk_de_status.csv',
   '06_pseudobulk_de/tables/pseudobulk_de_summary.csv',
   '06_pseudobulk_de/tables/pseudobulk_diagnostics_status.csv',
-  '08_annotation/tables/annotation_status.csv', '09_pathways/tables/pathway_status.csv',
+  '07_rctd/tables/rctd_composition_per_replicate.csv',
+  '09_pathways/tables/pathway_status.csv',
   '09_pathways/tables/pathway_summary.csv')
 artifact_rows <- list()
 for (res in resolutions) {
@@ -89,20 +99,41 @@ for (res in resolutions) {
     }
   }
 
-  # Figures: shared DE/pathway plots, then a collapsible gallery per clustering resolution
+  # Figures: shared QC/clustering/DE/RCTD/pathway plots, secondary QC, then a collapsible gallery per clustering resolution
   all_files <- list.files(root, recursive = TRUE, full.names = TRUE)
   all_files <- all_files[!file.info(all_files)$isdir]
   if (length(all_files)) {
     artifact_rows[[label]] <- tibble(resolution = label, path = vapply(all_files, relative, character(1)),
                                     bytes = file.info(all_files)$size, modified = as.character(file.info(all_files)$mtime))
-    shared_images <- all_files[grepl('\\.png$', all_files) & !grepl('/res_', all_files, fixed = TRUE) &
-      grepl('^(all_bins_pca_|all_bins_sample_distances|pathway_)', basename(all_files))]
-    for (path in shared_images) parts <- c(parts, paste0('<figure><a href="', href(path), '"><img loading="lazy" src="',
-      href(path), '" alt="', html_escape(basename(path)), '"></a><figcaption>', html_escape(relative(path)), '</figcaption></figure>'))
+    is_png <- grepl('\\.png$', all_files)
+    in_res <- grepl('/res_', all_files, fixed = TRUE)
+    in_sec_qc <- grepl('/secondary_qc/', all_files, fixed = TRUE)
+    in_umi_genes <- grepl('/02_load_qc/figures/umi_genes/', all_files, fixed = TRUE)   # already shown inside render_qc_sections()
+    in_cluster_de_diag <- grepl('/06_pseudobulk_de/figures/cluster_', all_files, fixed = TRUE)
+
+    shared_images <- all_files[is_png & !in_res & !in_sec_qc & !in_umi_genes & !in_cluster_de_diag &
+      grepl('/figures/', all_files, fixed = TRUE)]
+    if (length(shared_images))
+      parts <- c(parts, '<h3>Overview figures</h3>', vapply(shared_images, fig_tag, character(1)))
+
+    sec_qc_images <- all_files[is_png & in_sec_qc]
+    if (length(sec_qc_images)) {
+      parts <- c(parts, paste0('<details><summary>Secondary QC &amp; SpotSweeper — ', length(sec_qc_images), ' plots</summary>'),
+                 vapply(sec_qc_images, fig_tag, character(1)), '</details>')
+    }
+
+    cluster_de_images <- all_files[is_png & in_cluster_de_diag]
+    if (length(cluster_de_images)) {
+      parts <- c(parts, paste0('<details><summary>Per-cluster pseudobulk PCA &amp; sample distances — ', length(cluster_de_images), ' plots</summary>'),
+                 vapply(cluster_de_images, fig_tag, character(1)), '</details>')
+    }
+
     parts <- c(parts, '<h3>Plots by clustering resolution</h3>',
       paste0('<p>DE/pathway comparisons use primary clustering resolution ',
              html_escape(resolution_label(cfg$clustering$main_resolution)), '.</p>'))
-    for (r in cfg$clustering$resolutions) {
+    disk_res <- suppressWarnings(as.numeric(sub('^.*/res_([0-9.]+)/.*$', '\\1', grep('/res_[0-9.]+/', all_files, value = TRUE))))
+    gallery_res <- sort(unique(c(active_resolutions(cfg), disk_res[is.finite(disk_res)])))
+    for (r in gallery_res) {
       folder <- paste0('res_', resolution_label(r))
       selected <- all_files[grepl(paste0('/', folder, '/'), all_files, fixed = TRUE)]
       images <- selected[grepl('\\.png$', selected)]
@@ -116,8 +147,7 @@ for (res in resolutions) {
           html_table(read_csv(path, show_col_types = FALSE), cfg$report$max_table_rows))
       }
       # Every PNG is included: no truncation of the requested resolution sweep.
-      for (path in images) parts <- c(parts, paste0('<figure><a href="', href(path), '"><img loading="lazy" src="',
-        href(path), '" alt="', html_escape(relative(path)), '"></a><figcaption>', html_escape(relative(path)), '</figcaption></figure>'))
+      if (length(images)) parts <- c(parts, vapply(images, fig_tag, character(1)))
       parts <- c(parts, '</details>')
     }
     parts <- c(parts, '<details><summary>All artifacts, tables and figures</summary><ul>',

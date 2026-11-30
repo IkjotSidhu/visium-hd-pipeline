@@ -115,7 +115,7 @@ umap_plot <- function(col, label = FALSE) {
 meta_cols <- intersect(c('replicate_id', 'donor', cfg$de$condition_col, 'library_id'), colnames(md))
 save_plot_list(map(set_names(meta_cols), umap_plot), cfg, 'umap_metadata', width = 9, height = 8)
 summary_rows <- list()
-for (r in cl$resolutions) {
+for (r in active_resolutions(cfg)) {
   current <- resolution_cfg(cfg, r)
   column <- cluster_column(r)
   log_msg(cfg, 'Writing plots for clustering resolution ', resolution_label(r))
