@@ -1,6 +1,6 @@
 # ---- Output and planning regression checks ----
 source('R/utils.R')
-.libPaths(c(default_config$r_library, .libPaths()))
+if (dir.exists(default_config$r_library)) .libPaths(c(default_config$r_library, .libPaths()))
 suppressPackageStartupMessages({ library(Seurat); library(tidyverse) })
 expect_error <- function(expr) stopifnot(inherits(tryCatch(force(expr), error = identity), 'error'))
 

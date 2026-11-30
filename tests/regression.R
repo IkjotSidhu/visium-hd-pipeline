@@ -1,7 +1,7 @@
 # ---- Regression checks for statistical and cache safeguards ----
 # Run from the repository root with the lab R/4.4.1 module.
 source('R/utils.R')
-.libPaths(c(default_config$r_library, .libPaths()))
+if (dir.exists(default_config$r_library)) .libPaths(c(default_config$r_library, .libPaths()))
 suppressPackageStartupMessages({ library(Seurat); library(tidyverse) })
 expect_error <- function(expr) stopifnot(inherits(tryCatch(force(expr), error = identity), 'error'))
 
@@ -138,6 +138,15 @@ env$run.RCTD <- function(rctd, ...) rctd
 env$normalize_weights <- identity
 env$save_spatial <- function(...) invisible(NULL)
 env$save_plot_list <- function(...) invisible(NULL)
+if (!requireNamespace('spacexr', quietly = TRUE)) {
+  env$library <- function(pkg, ...) {
+    nm <- as.character(substitute(pkg))
+    if (!identical(nm, 'spacexr')) base::library(nm, character.only = TRUE, ...)
+  }
+  env$packageVersion <- function(pkg, ...) {
+    if (identical(pkg, 'spacexr')) package_version('2.2.1') else utils::packageVersion(pkg, ...)
+  }
+}
 expressions <- as.list(parse('steps/07_rctd.R'))[-1]
 run_fixture <- function() for (expr in expressions) eval(expr, env)
 run_fixture(); stopifnot(env$fit_calls == 1L)

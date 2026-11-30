@@ -1,6 +1,6 @@
 # ---- QC reporting: weighted means, independent groups, empty entities ----
 source('R/utils.R')
-.libPaths(c(default_config$r_library,.libPaths()))
+if (dir.exists(default_config$r_library)) .libPaths(c(default_config$r_library, .libPaths()))
 suppressPackageStartupMessages(library(tidyverse))
 cfg <- default_config; cfg$bin_size <- '8'; cfg$res_label <- '008um'
 cfg$qc$min_counts <- 50; cfg$qc$min_features <- 5; cfg$qc$max_mt_pct <- 50

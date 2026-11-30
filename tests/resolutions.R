@@ -1,6 +1,6 @@
 # ---- Actual marker sweep, including a one-cluster resolution ----
 source('R/utils.R')
-.libPaths(c(default_config$r_library, .libPaths()))
+if (dir.exists(default_config$r_library)) .libPaths(c(default_config$r_library, .libPaths()))
 suppressPackageStartupMessages({ library(Seurat); library(tidyverse) })
 set.seed(17)
 counts <- matrix(rpois(80 * 120, 1), 80, dimnames = list(paste0('G', 1:80), paste0('C', 1:120)))

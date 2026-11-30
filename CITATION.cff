@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+message: "If you use this pipeline in your research, please cite it using the metadata below."
+title: "Visium HD Analysis Pipeline"
+abstract: "Reusable Seurat v5 spatial transcriptomics pipeline for 10x Visium HD Space Ranger 4 outputs across 8 um bins, 16 um bins, and segmented cells."
+type: software
+authors:
+  - family-names: Sidhu
+    given-names: Ikjot
+    affiliation: Naik Lab, Icahn School of Medicine at Mount Sinai
+repository-code: "https://github.com/IkjotSidhu/visium-hd-pipeline"
+license: MIT
+keywords:
+  - spatial-transcriptomics
+  - visium-hd
+  - seurat
+  - bioinformatics
+  - r
