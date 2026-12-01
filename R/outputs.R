@@ -81,8 +81,16 @@ write_pseudobulk_diagnostics <- function(dds, metadata, cfg, label) {
   cd <- as.data.frame(SummarizedExperiment::colData(dds))
   covars <- setdiff(all.vars(DESeq2::design(dds)), cfg$de$condition_col)
   if (length(covars)) {
-    corrected <- limma::removeBatchEffect(vst, covariates = model.matrix(reformulate(covars), cd)[, -1, drop = FALSE],
-                                          design = model.matrix(reformulate(cfg$de$condition_col), cd))
+    X_cov <- stats::model.matrix(stats::reformulate(covars), cd)[, -1, drop = FALSE]
+    X_des <- stats::model.matrix(stats::reformulate(cfg$de$condition_col), cd)
+    corrected <- if (requireNamespace('limma', quietly = TRUE)) {
+      limma::removeBatchEffect(vst, covariates = X_cov, design = X_des)
+    } else {
+      X_full <- cbind(X_des, X_cov)
+      beta <- stats::lm.fit(X_full, t(vst))$coefficients
+      cov_idx <- seq.int(ncol(X_des) + 1L, ncol(X_full))
+      vst - t(X_cov %*% beta[cov_idx, , drop = FALSE])
+    }
     plot_pca(corrected, '_corrected', paste('VST;', paste(covars, collapse = ' + '), 'removed (display only)'))
   }
 

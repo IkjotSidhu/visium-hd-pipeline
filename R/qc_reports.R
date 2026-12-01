@@ -214,7 +214,7 @@ qc_pretty_table <- function(data, columns, max_rows = 100) {
   html_table(data, max_rows)
 }
 
-# HTML body shared by qc_report.html and the step 10 overview
+# HTML body shared by qc_report.html and the step 14 overview
 render_qc_sections <- function(reports, table_prefix = 'tables/', max_rows = 100, id_prefix = '') {
   id   <- function(level) paste0(id_prefix, 'qc-', level)
   unit <- html_escape(reports$unit_name)
@@ -253,7 +253,7 @@ render_qc_sections <- function(reports, table_prefix = 'tables/', max_rows = 100
   out
 }
 
-# Write every QC CSV, the reports object (read by step 10) and qc_report.html
+# Write every QC CSV, the reports object (read by step 14) and qc_report.html
 write_qc_reports <- function(reports, cfg) {
   if (!is.null(reports$spaceranger)) for (field in names(reports$spaceranger))
     write_csv(reports$spaceranger[[field]], tab_path(cfg, paste0('spaceranger_', field, '_overview.csv')))

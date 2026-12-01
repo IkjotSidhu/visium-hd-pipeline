@@ -96,6 +96,8 @@ ggsave(fig_path(cfg, 'clustree.png'), p_tree, width = 10, height = max(10, 0.65 
 
 # ---- UMAPs (all bins/cells, rasterised) ----
 md <- obj[[]] |> mutate(umap_1 = Embeddings(obj, umap_full)[, 1], umap_2 = Embeddings(obj, umap_full)[, 2])
+write_csv(md |> rownames_to_column('cell') |> select(-starts_with('sketch_snn_res.')),
+          tab_path(cfg, 'unit_metadata.csv.gz'))
 umap_plot <- function(col, label = FALSE) {
   ref <- if (col == cfg$de$condition_col) cfg$de$reference                  # control in grey
   pal <- make_palette(levels(factor(md[[col]], levels = sort_levels(md[[col]]))), reference = ref)

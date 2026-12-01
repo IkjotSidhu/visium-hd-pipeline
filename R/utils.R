@@ -44,6 +44,12 @@ default_config <- list(
   annotation = list(run = FALSE, mapping_files = list(), require_complete = FALSE),   # step 08: turn on to apply reviewed labels
   pathways = list(run = TRUE, gmt_file = NULL, collection = NULL, version = NULL,
                   gene_id_type = 'symbol', min_size = 15, max_size = 500, eps = 1e-10),
+  signatures = list(run = TRUE, sets = list(), gmt_file = NULL,
+                    min_genes_present = 2, max_spatial_plots = 12, ctrl_genes = 50),
+  composition = list(run = TRUE, transform = 'logit', min_total_units = 50),
+  spatial_niches = list(run = TRUE, k_neighbors = 15, max_dist_um = 100,
+                        n_perm = 200, min_units_per_type = 20),
+  loupe = list(run = TRUE, all_resolutions = FALSE),
   report = list(run = TRUE, max_table_rows = 20),
   markers = list(top_n = 10, min_pct = 0.1, logfc_threshold = 0.25),
   spotsweeper = list(run = TRUE, metrics = c('umi', 'genes', 'mito'),    # step 02: label (never remove) local outliers, as a check
@@ -79,6 +85,8 @@ default_config <- list(
                gdal_setup = 'module load gdal/3.9.1'),       # makes gdal_translate available (reads the original scan)
   lsf = list(
     project = 'acc_naiklab', queue = 'premium',
+    auto_scale_mem = TRUE, scale_baseline_units = 100000, max_mem_scale = 4,
+    max_total_mem_mb = 750000, report_wait_mode = 'ended',
     resources = list(                     # cores / memory per core (MB) / walltime per step
       '01_assign_replicates' = list(cores = 1, mem_mb = 32000,  walltime = '02:00'),
       '02_load_qc'           = list(cores = 1, mem_mb = 64000,  walltime = '04:00'),
@@ -87,20 +95,50 @@ default_config <- list(
       '05_banksy'            = list(cores = 2, mem_mb = 64000,  walltime = '12:00'),
       '06_pseudobulk_de'     = list(cores = 1, mem_mb = 64000,  walltime = '04:00'),
       '07_rctd'              = list(cores = 4, mem_mb = 75000,  walltime = '48:00'),
-      '08_annotation'        = list(cores = 1, mem_mb = 16000, walltime = '02:00'),
-      '09_pathways'          = list(cores = 1, mem_mb = 16000, walltime = '02:00'),
-      '10_report'            = list(cores = 1, mem_mb = 8000, walltime = '01:00')
+      '08_annotation'        = list(cores = 1, mem_mb = 16000,  walltime = '02:00'),
+      '09_pathways'          = list(cores = 1, mem_mb = 16000,  walltime = '02:00'),
+      '10_signatures'        = list(cores = 1, mem_mb = 32000,  walltime = '03:00'),
+      '11_composition'       = list(cores = 1, mem_mb = 16000,  walltime = '01:00'),
+      '12_spatial_niches'    = list(cores = 2, mem_mb = 32000,  walltime = '03:00'),
+      '13_loupe'             = list(cores = 1, mem_mb = 16000,  walltime = '01:00'),
+      '14_report'            = list(cores = 1, mem_mb = 8000,   walltime = '01:00')
     )
   )
 )
 
 # ---- Config ----
+# Recurse into named mappings, while replacing unnamed YAML sequences (e.g.
+# `bin_sizes: [8, cells]`) wholesale — utils::modifyList silently drops unnamed
+# list overrides when the default is also an unnamed list.
+merge_config <- function(defaults, overrides) {
+  is_named_map <- function(x) is.list(x) && length(x) > 0L && !is.null(names(x)) && all(nzchar(names(x)))
+  if (is.null(overrides)) return(defaults)
+  if (is_named_map(defaults) && is.list(overrides) && !length(overrides)) return(defaults)
+  if (!is_named_map(overrides)) return(overrides)
+  out <- defaults
+  for (nm in names(overrides)) {
+    val <- overrides[[nm]]
+    if (is.null(val)) {
+      out[nm] <- list(NULL)
+    } else if (nm %in% names(out) && is_named_map(out[[nm]]) && is.list(val) &&
+               (!length(val) || is_named_map(val))) {
+      out[[nm]] <- merge_config(out[[nm]], val)
+    } else {
+      out[[nm]] <- val
+    }
+  }
+  out
+}
+
 # Read the YAML config, merge onto the defaults, resolve relative paths against
 # the config file's directory, and fail early on anything missing.
 load_config <- function(config_path, bin_size = NULL) {
   if (!file.exists(config_path)) stop('Config file not found: ', config_path)
   user_cfg <- yaml::read_yaml(config_path)
-  cfg <- utils::modifyList(default_config, user_cfg, keep.null = TRUE)
+  user_lsf_res <- user_cfg$lsf$resources %||% list()
+  user_mem_steps <- names(user_lsf_res)[vapply(user_lsf_res, \(x) is.list(x) && !is.null(x$mem_mb), logical(1))]
+  cfg <- merge_config(default_config, user_cfg)
+  cfg$user_lsf_mem_steps <- user_mem_steps
 
   cfg$clustering$resolutions <- unlist(cfg$clustering$resolutions)
   if (!is.null(cfg$clustering$output_resolutions))
@@ -127,6 +165,7 @@ load_config <- function(config_path, bin_size = NULL) {
   resolve_mapping <- function(x) if (is.list(x)) lapply(x, resolve_mapping) else resolve(x)
   cfg$annotation$mapping_files <- resolve_mapping(cfg$annotation$mapping_files)
   cfg$pathways$gmt_file <- resolve(cfg$pathways$gmt_file)
+  cfg$signatures$gmt_file <- resolve(cfg$signatures$gmt_file)
 
   # Resolution label used in file names and output folders
   cfg$res_label <- if (cfg$bin_size == 'cells') 'cells' else sprintf('%03dum', as.integer(cfg$bin_size))
@@ -267,6 +306,23 @@ validate_config <- function(cfg) {
   if (cfg$pathways$min_size > cfg$pathways$max_size) errs <- c(errs, 'pathways min_size exceeds max_size')
   if (!is.numeric(cfg$pathways$eps) || length(cfg$pathways$eps) != 1 || !is.finite(cfg$pathways$eps) || cfg$pathways$eps < 0)
     errs <- c(errs, 'pathways$eps must be nonnegative')
+  if (!is.null(cfg$signatures$gmt_file) && !file.exists(cfg$signatures$gmt_file))
+    errs <- c(errs, paste('signatures$gmt_file not found:', cfg$signatures$gmt_file))
+  if (length(cfg$signatures$sets) && (is.null(names(cfg$signatures$sets)) || any(!nzchar(names(cfg$signatures$sets)))))
+    errs <- c(errs, 'signatures$sets must be a named mapping of signature -> gene list')
+  for (x in list(cfg$signatures$min_genes_present, cfg$signatures$max_spatial_plots, cfg$signatures$ctrl_genes))
+    if (!positive_integer(x)) errs <- c(errs, 'signatures min_genes_present, max_spatial_plots and ctrl_genes must be positive integers')
+  if (!cfg$composition$transform %in% c('logit', 'asin'))
+    errs <- c(errs, 'composition$transform must be logit or asin')
+  if (!positive_integer(cfg$composition$min_total_units))
+    errs <- c(errs, 'composition$min_total_units must be a positive integer')
+  for (x in list(cfg$spatial_niches$k_neighbors, cfg$spatial_niches$n_perm, cfg$spatial_niches$min_units_per_type))
+    if (!positive_integer(x)) errs <- c(errs, 'spatial_niches k_neighbors, n_perm and min_units_per_type must be positive integers')
+  if (!is.numeric(cfg$spatial_niches$max_dist_um) || length(cfg$spatial_niches$max_dist_um) != 1 ||
+      !is.finite(cfg$spatial_niches$max_dist_um) || cfg$spatial_niches$max_dist_um <= 0)
+    errs <- c(errs, 'spatial_niches$max_dist_um must be a positive finite number')
+  if (!cfg$lsf$report_wait_mode %in% c('ended', 'done'))
+    errs <- c(errs, 'lsf$report_wait_mode must be ended or done')
   if (length(errs)) stop('Config problems:\n  - ', paste(errs, collapse = '\n  - '), call. = FALSE)
   invisible(TRUE)
 }
@@ -282,7 +338,7 @@ resolve_integration <- function(cfg, sheet) {
   if (cl$integration == 'none') return(NULL)
   by <- if (cl$integration_by %in% colnames(sheet)) cl$integration_by else 'replicate_id'
   if (by != cl$integration_by) log_msg(cfg, 'No "', cl$integration_by, '" column in the sample sheet - integrating by replicate_id')
-  if (n_distinct(sheet[[by]]) < 2) {
+  if (length(unique(sheet[[by]])) < 2) {
     log_msg(cfg, 'Only one ', by, ' - no integration needed')
     return(NULL)
   }
@@ -303,7 +359,7 @@ qc_value <- function(cfg, key) {
 step_setup <- function(step) {
   args <- commandArgs(trailingOnly = TRUE)
   if (length(args) < 1) stop('Usage: Rscript steps/', step, '.R <config.yaml> [8|16|cells]', call. = FALSE)
-  cfg <- load_config(args[1], bin_size = if (length(args) > 1 && step != '10_report') args[2] else NULL)
+  cfg <- load_config(args[1], bin_size = if (length(args) > 1 && step != '14_report') args[2] else NULL)
 
   # Project R library (compiled against the Rocky9 R/4.4.1 module); skipped when absent (e.g. renv)
   if (!is.null(cfg$r_library) && nzchar(cfg$r_library) && dir.exists(cfg$r_library))
@@ -349,11 +405,16 @@ log_msg <- function(cfg, ...) message(format(Sys.time(), '%H:%M:%S'), ' [', cfg$
 
 # ---- Job plan for run_pipeline.sh ----
 # One line per job: step res cores mem_mb walltime queue project logdir.
-# Steps 01 and 10 run once; 02-09 run per resolution; disabled steps are skipped.
-plan_jobs <- function(cfg, first = '01', last = '10', res_filter = '') {
-  steps <- c('01_assign_replicates', '02_load_qc', '03_cluster', '04_markers', '05_banksy', '06_pseudobulk_de', '07_rctd', '08_annotation', '09_pathways', '10_report')
-  keep  <- c(layout_splits(cfg), TRUE, TRUE, TRUE, isTRUE(cfg$banksy$run), isTRUE(cfg$de$run), isTRUE(cfg$rctd$run),
-             isTRUE(cfg$annotation$run), isTRUE(cfg$pathways$run) && isTRUE(cfg$de$run), isTRUE(cfg$report$run))
+# Steps 01 and 14 run once; 02-13 run per resolution; disabled steps are skipped.
+plan_jobs <- function(cfg, first = '01', last = '14', res_filter = '') {
+  steps <- c('01_assign_replicates', '02_load_qc', '03_cluster', '04_markers', '05_banksy',
+             '06_pseudobulk_de', '07_rctd', '08_annotation', '09_pathways',
+             '10_signatures', '11_composition', '12_spatial_niches', '13_loupe', '14_report')
+  keep  <- c(layout_splits(cfg), TRUE, TRUE, TRUE, isTRUE(cfg$banksy$run),
+             isTRUE(cfg$de$run), isTRUE(cfg$rctd$run), isTRUE(cfg$annotation$run),
+             isTRUE(cfg$pathways$run) && isTRUE(cfg$de$run), has_signatures(cfg),
+             isTRUE(cfg$composition$run) && isTRUE(cfg$de$run),
+             isTRUE(cfg$spatial_niches$run), isTRUE(cfg$loupe$run), isTRUE(cfg$report$run))
   num   <- as.integer(substr(steps, 1, 2))
   steps <- steps[keep & num >= as.integer(first) & num <= as.integer(last)]
 
@@ -361,20 +422,26 @@ plan_jobs <- function(cfg, first = '01', last = '10', res_filter = '') {
   if (nzchar(res_filter)) res <- intersect(res, strsplit(res_filter, ',')[[1]])
   if (!length(res)) stop('No configured resolutions match the requested resolution filter')
 
+  scales <- setNames(vapply(res, \(r) estimate_memory_scale(cfg, r), numeric(1)), res)
+  scalable_steps <- c('02_load_qc', '03_cluster', '04_markers', '05_banksy',
+                      '06_pseudobulk_de', '07_rctd', '10_signatures', '12_spatial_niches')
   logdir <- file.path(cfg$output_dir, 'logs')
   line <- function(step, r) {
     rs <- cfg$lsf$resources[[step]]
-    paste(step, r, rs$cores, rs$mem_mb, rs$walltime, cfg$lsf$queue, cfg$lsf$project, logdir)
+    mem <- rs$mem_mb
+    if (step %in% scalable_steps && !step %in% (cfg$user_lsf_mem_steps %||% character()) && r %in% names(scales))
+      mem <- scale_step_memory(mem, rs$cores, scales[[r]], cfg$lsf$max_total_mem_mb %||% 750000)
+    paste(step, r, rs$cores, mem, rs$walltime, cfg$lsf$queue, cfg$lsf$project, logdir)
   }
   c(if ('01_assign_replicates' %in% steps) line('01_assign_replicates', res[1]),
-    unlist(lapply(res, \(r) vapply(setdiff(steps, c('01_assign_replicates', '10_report')), line, character(1), r = r))),
-    if ('10_report' %in% steps && length(res)) line('10_report', 'all'))
+    unlist(lapply(res, \(r) vapply(setdiff(steps, c('01_assign_replicates', '14_report')), line, character(1), r = r))),
+    if ('14_report' %in% steps && length(res)) line('14_report', 'all'))
 }
 
 # ---- Paths ----
-# Replicate assignment is shared by every resolution; everything else is per resolution
+# Replicate assignment and the final overview report are shared; everything else is per resolution
 step_dir <- function(cfg, step) {
-  root <- if (step %in% c('01_assign_replicates', '10_report')) file.path(cfg$output_dir, step) else file.path(cfg$output_dir, cfg$res_label, step)
+  root <- if (step %in% c('01_assign_replicates', '14_report')) file.path(cfg$output_dir, step) else file.path(cfg$output_dir, cfg$res_label, step)
   if (!is.null(cfg$cluster_resolution) && step %in% c('03_cluster', '04_markers', '05_banksy', '08_annotation'))
     root <- file.path(root, paste0('res_', resolution_label(cfg$cluster_resolution)))
   root
@@ -884,5 +951,5 @@ rctd_reference_inputs <- function(ref_obj, assay, celltype_col) {
 .source_file <- tail(unlist(lapply(sys.frames(), \(f) f$ofile)), 1)
 .pipeline_dir <- normalizePath(if (length(.source_file)) file.path(dirname(.source_file), '..') else '.')
 source(file.path(.pipeline_dir, 'R', 'outputs.R'))
-
 source(file.path(.pipeline_dir, 'R', 'qc_reports.R'))
+source(file.path(.pipeline_dir, 'R', 'spatial_analytics.R'))

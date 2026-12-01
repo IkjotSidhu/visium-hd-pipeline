@@ -108,7 +108,37 @@ pathways:
   max_size: 500
   eps: 1.0e-10
 
-# Step 10: one static output/index.html after all selected resolution chains.
+# Step 10: gene signature / expression module scoring (Seurat::AddModuleScore).
+# Scheduled automatically when `sets` is non-empty or `gmt_file` is supplied.
+signatures:
+  run: true
+  sets: {}                      # e.g. {Stem: [LGR5, OLFM4, ASCL2], Inflammation: [TNF, IL1B, CXCL8]}
+  gmt_file: null                # optional GMT file of signatures
+  min_genes_present: 2
+  max_spatial_plots: 12
+  ctrl_genes: 50
+
+# Step 11: replicate-level differential abundance / composition (propeller logit or asin).
+# Uses de$condition_col, de$reference, de$covariates and de$covariate_policy.
+composition:
+  run: true
+  transform: logit              # logit (empirical logit) | asin (arcsin-sqrt)
+  min_total_units: 50
+
+# Step 12: physical-distance-gated k-NN spatial neighbourhood co-localization per strip.
+spatial_niches:
+  run: true
+  k_neighbors: 15               # spatial nearest neighbours within each strip
+  max_dist_um: 100              # prune edges bridging tears/gaps wider than this (um)
+  n_perm: 200                   # random label permutations per strip for contact z-scores
+  min_units_per_type: 20
+
+# Step 13: per-capture-area CSVs ready for drag-and-drop import into 10x Loupe Browser.
+loupe:
+  run: true
+  all_resolutions: false        # false = main_resolution only; true = every active resolution
+
+# Step 14: interactive static output/index.html after all selected resolution chains.
 report:
   run: true
   max_table_rows: 20
@@ -134,9 +164,12 @@ plots:
   gdal_setup: module load gdal/3.9.1   # command that makes gdal_translate available
 
 # LSF (Minerva). Resources per step: cores, memory PER CORE (MB), walltime.
-# Defaults suit ~100k 8 um bins; raise for bigger datasets.
+# Defaults suit ~100k units; auto_scale_mem scales larger slides automatically from
+# Space Ranger's metrics_summary.csv unless you override mem_mb for a step below.
 lsf:
   project: acc_naiklab
   queue: premium
+  auto_scale_mem: true
+  report_wait_mode: ended       # ended = build index.html (flagging failed steps + logs) even if one branch fails; done = strict
   # resources:
   #   03_cluster: {cores: 4, mem_mb: 32000, walltime: "12:00"}
