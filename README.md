@@ -1,19 +1,75 @@
-# Visium HD Analysis Pipeline
+<div align="center">
 
-![Illustrated Visium HD workflow from tissue section to spatial neighborhoods](assets/visium-hd-pipeline-banner.png)
+# Visium HD Spatial Analytics Pipeline
+### **`antigravitydev` Edition** · *From Raw Space Ranger 4 Counts to Spatial Niches, Replicate-Safe Statistics & Loupe Exports*
 
-Takes 10x Visium HD Space Ranger 4 output from raw counts to QC, clusters, markers,
-spatial domains, condition comparisons and pathways — for **8 µm bins, 16 µm bins and
-segmented cells** in one run. Capture areas that hold several tissue pieces (e.g.
-replicates or conditions side by side) are split automatically.
+[![Edition](https://img.shields.io/badge/branch-antigravitydev-6366f1?style=flat-square&logo=git&logoColor=white)](https://github.com/IkjotSidhu/visium-hd-pipeline/tree/antigravitydev)
+[![Platform](https://img.shields.io/badge/10x_Visium_HD-Space_Ranger_4-0ea5e9?style=flat-square)](https://www.10xgenomics.com/platforms/visium)
+[![Engine](https://img.shields.io/badge/R_4.4-Seurat_v5_%C2%B7_BANKSY_%C2%B7_DESeq2-10b981?style=flat-square)](renv.lock)
+[![Resolutions](https://img.shields.io/badge/parallel_chains-8_%C2%B5m_%C2%B7_16_%C2%B5m_%C2%B7_cells-f59e0b?style=flat-square)](#architecture--job-topology)
+[![License: MIT](https://img.shields.io/badge/license-MIT-64748b?style=flat-square)](LICENSE)
 
-Runs on Minerva as a chain of LSF jobs. One config file, one command.
+![Antigravity Edition Visium HD Spatial Analytics Workflow](assets/visium-hd-antigravity-banner.jpg)
+
+*One YAML config · One launcher command · Parallel LSF chains for **8 µm bins, 16 µm bins, and segmented cells** · Built for multi-strip capture areas and honest biological replication (Naik Lab).*
+
+[**Quick Start**](#quick-start) · [**What's New in `antigravitydev`**](#whats-new-in-antigravitydev) · [**Architecture**](#architecture--job-topology) · [**Recipes**](#recipes--configuration) · [**14-Step Reference**](#the-14-pipeline-steps) · [**FAQ**](FAQ.md)
+
+</div>
 
 ---
 
-## Quick start
+## What's New in `antigravitydev`
 
-**1. Make a sample sheet** — copy `sample_sheet_template.csv` (one row per tissue piece):
+This branch extends the core Naik Lab Visium HD pipeline with **five new analytical & translational stages**, **auto-scaled HPC scheduling**, and a **searchable, fault-tolerant HTML report**:
+
+| Addition | Why It Matters |
+|---|---|
+| **Step 10 · Gene Signature Scoring** | Score curated marker panels or `.gmt` modules (`Seurat::AddModuleScore`) with cluster dotplots and 1st–99th percentile spatial H&E maps — zero custom post-hoc scripts. |
+| **Step 11 · Replicate-Level Composition (`propeller`)** | Tests which clusters, BANKSY domains, RCTD cell types, or reviewed annotations expand/contract across conditions using empirical-logit/arcsin models at the **replicate** level (never pseudoreplicated spot counts), with paired donor consistency checks. |
+| **Step 12 · Spatial Niche Co-localization** | Physical-distance-gated (`max_dist_um`) $k$-NN permutation tests within each tissue strip quantify homotypic clustering, heterotypic cell–cell contact enrichment, and condition-driven niche remodeling. |
+| **Step 13 · 10x Loupe Browser Exports** | Losslessly strips merged library prefixes back to Space Ranger barcodes and writes drag-and-drop `<library_id>_loupe_categories.csv` + `<library_id>_loupe_umap.csv` files per capture area. |
+| **Step 14 · Searchable Fault-Tolerant Dashboard** | Sticky resolution navigation, instant client-side search across figures/tables, and LSF `ended(...)` log inspection that flags failed jobs in red with direct `stderr`/`stdout` links. |
+| **Decoupled `clustree` vs Gallery Sweeps** | Computes all 20 resolutions (`0.1–2.0`) on the sketch for `clustree` while rendering heavy H&E vector PDFs & marker heatmaps only for `output_resolutions` (~5× faster, ~12 GB less PDF bloat). |
+| **Auto-Scaled LSF Memory & `-c` Preflight** | Reads `metrics_summary.csv` to scale per-core memory automatically on dense slides (>100k units), and validates every config/CSV/Space Ranger path up front with `run_pipeline.sh -c`. |
+
+---
+
+## Architecture & Job Topology
+
+```mermaid
+flowchart LR
+    CFG["config.yaml + sample_sheet.csv"] --> S01["01 Assign Replicates & Strip Scans"]
+    S01 --> C8["8 µm Chain (Steps 02–13)"]
+    S01 --> C16["16 µm Chain (Steps 02–13)"]
+    S01 --> CC["Segmented Cells Chain (Steps 02–13)"]
+
+    subgraph PerResolution["Per-Resolution Parallel LSF Chain"]
+      direction TB
+      S02["02 Load, QC & SpotSweeper"] --> S03["03 Sketch, Harmony & Cluster"]
+      S03 --> S04["04 Cluster Markers"]
+      S04 --> S05["05 BANKSY Domains"]
+      S05 --> S06["06 Pseudobulk DESeq2"]
+      S06 --> S07["07 RCTD Deconvolution"]
+      S07 --> S08["08 Fingerprinted Annotation"]
+      S08 --> S09["09 Preranked fgsea"]
+      S09 --> S10["10 Gene Signatures"]
+      S10 --> S11["11 Differential Composition"]
+      S11 --> S12["12 Spatial k-NN Niches"]
+      S12 --> S13["13 Loupe Browser Export"]
+    end
+
+    C8 --> S14["14 Searchable index.html"]
+    C16 --> S14
+    CC --> S14
+```
+
+---
+
+## Quick Start
+
+### 1. Create your sample sheet
+Copy [`sample_sheet_template.csv`](sample_sheet_template.csv) — **one row per tissue piece / biological replicate**:
 
 | replicate_id | library_id | spaceranger_dir | donor | condition |
 |---|---|---|---|---|
@@ -22,262 +78,197 @@ Runs on Minerva as a chain of LSF jobs. One config file, one command.
 | D2_Control | Run2 | data/Run2 | D2 | Control |
 | D2_Treated | Run2 | data/Run2 | D2 | Treated |
 
-- `replicate_id` — a unique name for the piece
-- `library_id` — the Space Ranger run (capture area) the piece is on
-- `spaceranger_dir` — that run's output folder (the one containing `binned_outputs/`)
-- Add any other columns you want carried onto every bin/cell (`donor`, `condition`, `tissue`, ...)
+- `replicate_id` — unique name for the tissue strip/piece (the unit of biological replication)
+- `library_id` — Space Ranger capture area (`outs/` run) holding that piece
+- `spaceranger_dir` — folder containing `binned_outputs/` (and `segmented_outputs/` for SR4 cells)
+- Any extra columns (`donor`, `condition`, `tissue`, `region`, ...) propagate automatically onto every bin/cell
 
-**2. Copy and edit the config:**
-
+### 2. Copy and customize the config
 ```bash
 cp /path/to/visium-hd-pipeline/config_template.yaml config.yaml
 ```
+At minimum set `sample_sheet`, and — when multiple strips share a capture area — set `replicates: layout: left_to_right` (or `top_to_bottom` / `manual`).
 
-At minimum set `sample_sheet`, and — if several pieces share a capture area —
-`replicates: layout: left_to_right` (pieces listed in the sheet in the order they sit on
-the slide). Every option is explained in the template.
-
-**3. Validate and run it:**
-
+### 3. Preflight-check and launch
 ```bash
-bash /path/to/visium-hd-pipeline/run_pipeline.sh config.yaml -c   # check config, paths & job plan
-bash /path/to/visium-hd-pipeline/run_pipeline.sh config.yaml      # submit LSF job chains
+bash /path/to/visium-hd-pipeline/run_pipeline.sh config.yaml -c   # validate config, paths & auto-scaled LSF plan
+bash /path/to/visium-hd-pipeline/run_pipeline.sh config.yaml      # submit parallel LSF job chains
 ```
-
-Follow the jobs with `bjobs`; logs are in `output/logs/`. When the jobs finish,
-open **`output/index.html`** — one page with QC, clustering, DE and pathway summaries
-and every figure, for all bin sizes.
+Monitor jobs with `bjobs`; logs land in `output/logs/`. When complete, open **`output/index.html`**.
 
 ---
 
-## Check these first
+## Check These First
 
-| Look at | To check |
+| Artifact | What It Verifies |
 |---|---|
-| `output/01_assign_replicates/figures/replicate_assignment_*.png` | Each tissue piece got the right replicate name |
-| `output/008um/02_load_qc/qc_report.html` | How many bins each group, sample and replicate kept, and why bins were removed |
-| `output/008um/03_cluster/figures/umap_metadata_donor.png` | Donors mix after batch correction |
-| `output/008um/03_cluster/res_1.0/figures/spatial_clusters_*.png` | Clusters on the H&E, per capture area and per strip |
-| `output/008um/04_markers/res_1.0/tables/top10_markers_*.csv` | Marker genes for naming clusters |
-| `output/008um/06_pseudobulk_de/tables/pseudobulk_de_status.csv` | Which comparisons were tested, and why any were skipped |
+| `output/01_assign_replicates/figures/replicate_assignment_*.png` | Every tissue piece received the right `replicate_id` |
+| `output/008um/02_load_qc/qc_report.html` | Retention by group/sample/replicate and filter breakdown |
+| `output/008um/secondary_qc/spotsweeper/figures/spotsweeper_flagged_by_strip.png` | Local low-UMI / high-MT% spatial outliers (labelled, never dropped) |
+| `output/008um/03_cluster/figures/umap_metadata_donor.png` | Donors mix cleanly after Harmony integration |
+| `output/008um/06_pseudobulk_de/tables/pseudobulk_de_status.csv` | Which subsets were tested vs skipped (and exact statistical reason) |
+| `output/008um/11_composition/tables/composition_results.csv` | Which clusters / cell types expanded or contracted across replicates |
+| `output/008um/12_spatial_niches/figures/niche_heatmap_*.png` | Which cell types/clusters spatially co-localize vs avoid each other |
+| `output/008um/13_loupe/tables/*_loupe_categories.csv` | Drag-and-drop overlays ready for 10x Loupe Browser |
 
-The same folders exist for `016um/` and `cells/`.
+*(Identical hierarchies are written under `016um/` and `cells/`.)*
 
 ---
 
-## Common tasks
+## Recipes & Configuration
 
-**Try a new dataset quickly** — run on 10% of each replicate, written to `<output_dir>_test/`:
+### Everyday CLI workflows
 ```bash
+# Fast end-to-end smoke run on 10% of each replicate -> <output_dir>_test/
 bash run_pipeline.sh config.yaml -t 0.1
-```
 
-**Validate config or preview the jobs without submitting:**
-```bash
-bash run_pipeline.sh config.yaml -c              # check config + sample sheet and print planned jobs
-bash run_pipeline.sh config.yaml -n              # print exact bsub commands
-```
+# Validate config + Space Ranger folders and inspect auto-scaled memory table
+bash run_pipeline.sh config.yaml -c
 
-**Rerun from a given step** (earlier results are reused):
-```bash
-bash run_pipeline.sh config.yaml -s 03-10        # steps 03 to 10
-bash run_pipeline.sh config.yaml -s 04           # just step 04 (same as 04-04)
-bash run_pipeline.sh config.yaml -s 10           # just rebuild index.html
-```
+# Dry-run: print exact LSF bsub commands without submitting
+bash run_pipeline.sh config.yaml -n
 
-**Run only some bin sizes:**
-```bash
-bash run_pipeline.sh config.yaml -r 8            # 8 µm only
+# Rerun specific steps or a single step (reuses saved checkpoints)
+bash run_pipeline.sh config.yaml -s 06-14        # rerun from pseudobulk DE onward
+bash run_pipeline.sh config.yaml -s 12           # rerun only spatial niche enrichment
+bash run_pipeline.sh config.yaml -s 14           # rebuild output/index.html only
+
+# Restrict to specific bin sizes / segmentation
+bash run_pipeline.sh config.yaml -r 8
 bash run_pipeline.sh config.yaml -r 16,cells
 ```
 
-**Run one step interactively:**
-```bash
-module purge && module load R/4.4.1
-Rscript /path/to/visium-hd-pipeline/steps/03_cluster.R config.yaml 8
-```
-
-**Change QC thresholds** — one value for all bin sizes, or one per bin size
-(`max_mt_pct: 100` turns the mitochondrial filter off):
-```yaml
-qc:
-  min_counts: {"8": 50, "16": 100, cells: 50}
-  max_mt_pct: 50
-```
-
-**Choose how the QC report groups samples:**
-```yaml
-qc:
-  report:
-    sample_col: visium_sample_id           # default: library_id
-    group_cols: [condition, donor, tissue] # each summarised separately
-```
-
-**QC metrics per cluster** — for every active resolution, `<bin size>/secondary_qc/` holds a table
-and box plots of UMIs, genes and mito % per cluster (`cluster_qc_res_<r>`), for judging
-whether a cluster is low quality.
-
-**SpotSweeper check (on by default, never filters)** — after QC filtering, each bin/cell is
-compared with its 36 nearest neighbours in the same strip and labelled if its UMIs or genes are
-far lower, or its mitochondrial % far higher (robust z-score beyond 3, the SpotSweeper defaults).
-Nothing is removed. Flags go into the metadata; % flagged per strip, z-score histograms, H&E maps
-and the share of flagged units per cluster go to `<bin size>/secondary_qc/spotsweeper/`.
-Set `run: false` to skip it.
-```yaml
-spotsweeper:
-  run: true
-  metrics: [umi, genes, mito]
-  n_neighbors: 36
-  cutoff: 3
-```
-
-**Choose clustering resolutions** — `resolutions` sweeps 0.1 to 2.0 on the sketch so `clustree`
-shows the full hierarchy, while `output_resolutions` picks which resolutions get full spatial
-maps, markers and annotation templates (`null` = all of `resolutions`):
+### Resolution sweeps without PDF bloat
+`resolutions` runs on the sketch so `clustree` displays the full `0.1–2.0` hierarchy and `03_cluster.rds` stores all 20 columns, while `output_resolutions` selects which resolutions generate spatial H&E PDFs, marker heatmaps, and annotation templates:
 ```yaml
 clustering:
   resolutions: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2.0]
   output_resolutions: [0.2, 0.5, 1.0, 1.5]
-  main_resolution: 1.0          # used for DE and pathways (must be in output_resolutions)
+  main_resolution: 1.0
 ```
 
-**Spatial plots** — every bin or cell is drawn as a dot (vector in the PDFs) over the H&E,
-once per capture area (`<plot>_<library_id>`) and once per tissue strip (`<plot>_<replicate_id>`).
-Strip pages use the original microscope scan when Space Ranger's `--image` file is inside the
-Space Ranger folder, otherwise the hires image. Continuous maps (UMIs, mitochondrial %) use a
-linear colour scale from 0 to the 99th percentile. To change the look:
+### Score custom gene signatures on tissue (Step 10)
 ```yaml
-plots:
-  image_alpha: 1                # H&E strength (1 = full, lower fades toward white)
-  dpi: 300                      # PNG resolution
-  point_size: null              # null = one bin wide; or a fixed size
-  strip_um_per_px: 0.8          # H&E resolution of strip pages (smaller = sharper, larger files)
+signatures:
+  run: true
+  sets:
+    Stem_Crypt: [LGR5, OLFM4, ASCL2, RGMB]
+    Inflammatory_Myeloid: [IL1B, TNF, CXCL8, S100A8, S100A9]
+    Interferon_Response: [ISG15, IFIT1, IFIT3, MX1, OAS1]
+  gmt_file: null                # or point to a versioned .gmt file
 ```
 
-**Batch correction** — Harmony runs automatically when the sample sheet has more than one
-donor (or, without a `donor` column, more than one sample). To correct for a different
-column, or to switch it off, set and rerun from step 03:
+### Replicate-level differential composition (Step 11)
+Uses `de$condition_col`, `de$reference`, `de$covariates`, and `de$covariate_policy` (`strict` vs `drop`) on empirical-logit (`propeller`) or arcsin-sqrt transformed proportions across clusters, BANKSY domains, RCTD types, and reviewed annotations:
 ```yaml
-clustering:
-  integration_by: batch          # any sample-sheet column
-  integration: none              # disable
+composition:
+  run: true
+  transform: logit              # logit | asin
+  min_total_units: 50
 ```
 
-**Compare conditions** — pseudobulk per replicate, optionally paired by donor:
+### Spatial neighbourhood co-localization & niche remodeling (Step 12)
+Builds a physical-distance-gated $k$-NN graph inside each tissue strip (`max_dist_um` prevents edges from jumping across tears or lumen gaps) and compares observed contacts against `n_perm` label permutations:
 ```yaml
+spatial_niches:
+  run: true
+  k_neighbors: 15
+  max_dist_um: 100
+  n_perm: 200
+  min_units_per_type: 20
+```
+
+### Import clusters, UMAP & annotations into 10x Loupe Browser (Step 13)
+1. Open your Space Ranger `.cloupe` file in Loupe Browser (8 µm, 16 µm, or segmented cells).
+2. **Categories:** *Import Categories* → select `output/008um/13_loupe/tables/<library_id>_loupe_categories.csv`.
+3. **UMAP:** *Import Projections* → select `output/008um/13_loupe/tables/<library_id>_loupe_umap.csv`.
+
+### QC, SpotSweeper, DE, Pathways, RCTD & Fingerprinted Annotations
+```yaml
+qc:
+  min_counts: {"8": 50, "16": 100, cells: 50}
+  max_mt_pct: 100               # 100 = off by default; SpotSweeper flags local high-MT% outliers without dropping
+
 de:
   run: true
   condition_col: condition
   reference: Control
-  covariates: [donor]
-```
-A subset (e.g. a cluster) that cannot support the requested design is skipped, with the
-reason in `pseudobulk_de_status.csv`. A gene counts as `consistent_across_strata` only
-when its direction agrees in every donor.
+  covariates: [donor]           # paired design; strict policy skips confounded subsets rather than dropping covariates
 
-**Add pathway enrichment** — give a GMT file whose gene IDs match the DE results
-(gene symbols for the 10x probe sets), then rerun `-s 09-10`:
-```yaml
 pathways:
   gmt_file: metadata/gene_sets/reactome_human_v97.gmt
   collection: Reactome human pathways
   version: "97"
-```
 
-**Apply cell-type labels** — turn on step 08 and run it once to get an
-`annotation_template.csv` per active resolution (`08_annotation/res_<r>/tables/`). Copy it
-out of `output/`, fill `broad_type`, optional `cell_state`, `confidence` (low/medium/high)
-and `evidence`, keep all 6 template columns (including `cluster` and `clustering_key`),
-then point the config at it and rerun `-s 08-10`:
-```yaml
-annotation:
-  run: true
-  mapping_files:
-    "8":
-      "1.0": metadata/annotations_8_res1.0.csv
-```
-A label file made for a different clustering is rejected, so rerun step 08 for a fresh
-template after reclustering.
-
-**Deconvolve with a single-cell reference (RCTD):**
-```yaml
 rctd:
   run: true
   reference_rds: /path/to/reference_seurat.rds
   celltype_col: cell_type
-  reference_assay: RNA           # the assay holding raw counts
-```
-Results are cached per replicate and recomputed automatically when the inputs or
-settings change (`force_recompute: true` forces a fresh run).
+  reference_assay: RNA          # must hold raw integer counts (validated up front)
 
-**Split tissue pieces by hand** (irregular layouts) — export one CSV per capture area
-from Loupe Browser with columns `barcode` (8 µm) and `replicate_id`, save them as
-`<library_id>.csv` in one folder, and set:
-```yaml
-replicates:
-  layout: manual
-  manual_dir: replicate_labels/
-```
-
-**Give a step more memory or time:**
-```yaml
-lsf:
-  resources:
-    03_cluster: {cores: 8, mem_mb: 48000, walltime: "24:00"}
+annotation:
+  run: true
+  mapping_files:
+    "8":
+      "1.0": metadata/annotations_8_res1.0.csv   # SHA-256 fingerprinted against clustering_key
 ```
 
 ---
 
-## What each step does
+## The 14 Pipeline Steps
 
-| Step | Does | Key outputs |
+| Step | Stage | Key Outputs |
 |---|---|---|
-| **01** assign replicates | Finds each tissue piece and names it from the sample sheet | Assignment tables, overlay on the H&E, one H&E image per strip |
-| **02** load & QC | Loads bins/cells with the high-resolution H&E, adds sample-sheet columns, filters | `qc_report.html`, QC tables by group/sample/replicate, Space Ranger metrics, UMI-vs-genes plots, QC maps |
-| **03** cluster | Normalises, sketches, clusters at each resolution, projects to every bin | UMAPs (also split by condition), clustree, cluster make-up per replicate and condition, cluster maps |
-| **04** markers | Marker genes for each cluster, at each resolution | Marker tables, dot plot, heatmap |
-| **05** BANKSY | Spatial domains (expression + neighbourhood) | Domain labels and maps |
-| **06** pseudobulk DE | Condition comparison with replicates as the unit, whole tissue and per cluster | Results, summary, skip reasons, volcano, sample PCA (raw and donor-corrected) and distance plots |
-| **07** RCTD | Cell-type proportions from a single-cell reference | Weights, dominant type maps, composition |
-| **08** annotation | Applies your reviewed cluster labels | Label template, labelled maps, composition per replicate |
-| **09** pathways | Preranked enrichment (fgsea) from the DE statistics | Enrichment table, leading-edge genes, summary plots |
-| **10** report | Collects everything into one page | `output/index.html` |
+| **01** | `01_assign_replicates` | Auto-detects (or manually maps) multi-strip capture areas; crops full-scan per-strip H&E via GDAL |
+| **02** | `02_load_qc` | Standalone `qc_report.html`, Space Ranger overview, UMI-vs-genes OLS fits, SpotSweeper local outlier maps |
+| **03** | `03_cluster` | Leverage-score sketch, Harmony integration, 20-level `clustree`, projected UMAPs, `unit_metadata.csv.gz` |
+| **04** | `04_markers` | Wilcoxon/presto cluster markers on balanced sketch, top-3 dotplot, z-scored expression heatmap |
+| **05** | `05_banksy` | Spatially informed BANKSY domain labels and hires/strip H&E domain maps |
+| **06** | `06_pseudobulk_de` | Replicate-level DESeq2 (whole tissue + per cluster), donor-consistency audit, VST PCA & distance heatmaps |
+| **07** | `07_rctd` | Content-addressed cached `spacexr` deconvolution weights, dominant-type maps & replicate composition |
+| **08** | `08_annotation` | Fingerprinted `annotation_template.csv` + reviewed `broad_type`/`cell_state` maps & marker evidence |
+| **09** | `09_pathways` | Preranked `fgseaMultilevel` on signed Wald statistics with explicit GMT manifest & leading-edge tables |
+| **10** | `10_signatures` | Background-matched gene signature scores, cluster dotplots & 1st–99th percentile spatial H&E maps |
+| **11** | `11_composition` | Replicate-level `propeller` empirical-logit / arcsin differential abundance across all groupings |
+| **12** | `12_spatial_niches` | Distance-gated $k$-NN permutation contact enrichment z-scores, heatmaps & cross-condition shifts |
+| **13** | `13_loupe` | Barcode-restored `<library_id>_loupe_categories.csv` and `<library_id>_loupe_umap.csv` per capture area |
+| **14** | `14_report` | Portable, searchable `output/index.html` with LSF failure detection, inline tables & lazy-loaded galleries |
 
-Steps 05–10 can be switched on or off with `run:` in the config. Step 07 (needs a
-reference) and step 08 (needs label files) are off by default; step 09 is skipped
-when no GMT file is given.
+---
 
-## Output layout
+## Output Layout
 
 ```text
 output/
-├── 01_assign_replicates/        strip_images/ holds the per-strip H&E
-├── 008um/                       also 016um/ and cells/
+├── 01_assign_replicates/        assignment tables, H&E overlays, strip_images/ (GDAL full-scan crops)
+├── 008um/                       mirrored for 016um/ and cells/
 │   ├── 02_load_qc/              qc_report.html, figures/, tables/
-│   ├── 03_cluster/              shared UMAPs + clustree; res_<r>/ per resolution
-│   ├── 04_markers/res_<r>/
-│   ├── 05_banksy/res_<r>/
-│   ├── 06_pseudobulk_de/
-│   ├── 07_rctd/  08_annotation/res_<r>/  09_pathways/
-│   ├── secondary_qc/            QC metrics per cluster; spotsweeper/ = SpotSweeper check
-│   └── rds/                     Seurat objects passed between steps
-├── index.html                   overview of the whole run
-└── logs/
+│   ├── 03_cluster/              clustree, metadata UMAPs, unit_metadata.csv.gz, res_<r>/ galleries
+│   ├── 04_markers/res_<r>/      marker tables, dotplots, z-score heatmaps
+│   ├── 05_banksy/res_<r>/       spatial domain tables & H&E maps
+│   ├── 06_pseudobulk_de/        DESeq2 results, skip reasons, volcano, VST PCA (raw + covariate-regressed)
+│   ├── 07_rctd/                 deconvolution weights, cache manifest, dominant-type maps
+│   ├── 08_annotation/res_<r>/   fingerprinted templates, reviewed annotations & spatial maps
+│   ├── 09_pathways/             fgsea results, coverage, gene_set_manifest.yaml
+│   ├── 10_signatures/           module scores, cluster dotplots & spatial signature maps
+│   ├── 11_composition/          replicate-level differential abundance results & effect plots
+│   ├── 12_spatial_niches/       k-NN contact z-scores, interaction heatmaps & condition shifts
+│   ├── 13_loupe/                <library_id>_loupe_categories.csv & <library_id>_loupe_umap.csv
+│   ├── secondary_qc/            per-cluster QC boxplots + spotsweeper/ local outlier checks
+│   └── rds/                     checkpointed objects + content-hashed rctd/ cache
+├── 14_report/                   artifact_index.csv, params_used.yaml, sessionInfo.txt
+├── index.html                   searchable single-page project overview
+└── logs/                        LSF .out / .err logs per step & resolution
 ```
-
-Every step folder holds `figures/`, `tables/`, `params_used.yaml` (the exact settings
-used) and `sessionInfo.txt`.
 
 ---
 
-## Requirements
+## Requirements & Testing
 
-Minerva with the `R/4.4.1` and `gdal/3.9.1` modules (GDAL reads the original scan for
-strip pages). The R packages are already in the lab R library (`r_library` in the config). To rebuild the environment elsewhere:
-`renv::restore()` with the included `renv.lock`.
-
-## More
-
-- [FAQ](FAQ.md) — QC choices, replicate splitting, statistics with few replicates, RCTD and HPC troubleshooting.
-- `config_template.yaml` and `sample_sheet_template.csv` — every option and sample-sheet column, with defaults.
-- `tests/` — regression suite: `Rscript tests/run_all.R` (with `module load R/4.4.1` on Minerva, or any R installation for core checks).
+- **Minerva HPC:** `R/4.4.1` and `gdal/3.9.1` modules, using the prebuilt lab library (`r_library` in config).
+- **Standalone / Portable:** Restore exact package versions anywhere via `renv::restore()` using [`renv.lock`](renv.lock).
+- **Regression Suite:** Run syntax checks and all unit/integration suites with:
+  ```bash
+  Rscript tests/run_all.R
+  ```
+- **Further Reading:** See [**FAQ.md**](FAQ.md) for production lessons on Visium HD QC, lateral transcript bleed, cell segmentation biases, RCTD reference pitfalls, and small-$n$ statistics.

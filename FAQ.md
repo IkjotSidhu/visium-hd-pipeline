@@ -218,3 +218,26 @@ for more detail when zooming.
 **Q: `clustree` fails with "Unknown guide: edge_colourbar".**
 ggraph's edge guides aren't recognised by ggplot2 ≥ 4.0. `03_cluster` hides those
 legends (`ggraph::scale_edge_colour_gradientn(guide = "none")`).
+
+## Composition, Spatial Niches & Loupe Browser (`antigravitydev`)
+
+**Q: Why use Step 11 (`11_composition`) instead of Fisher's exact / chi-square on bin counts?**
+Testing 300k bins directly with Fisher's exact treats every 8 µm square as an independent
+subject and yields $p < 10^{-100}$ even on random donor-to-donor drift. Step 11 computes
+each category's proportion **per replicate**, applies an empirical-logit (`propeller`) or
+arcsin-sqrt transform, fits the exact `de$covariates` linear model, and checks direction
+consistency across paired donors (`consistent_across_strata`).
+
+**Q: Why does Step 12 (`12_spatial_niches`) cap k-NN edges at `max_dist_um: 100`?**
+Near tissue tears, crypt lumens, or Swiss-roll folds, a unit's 15th nearest neighbour can
+jump across hundreds of micrometres of empty space onto an unrelated tissue fold. Gating
+neighbour edges in physical micrometres (`microns_per_pixel` from `scalefactors_json.json`)
+ensures permutation z-scores reflect true physical contact rather than slide geometry.
+
+**Q: Why couldn't I import `cluster_labels.csv.gz` directly into 10x Loupe Browser?**
+Merging multiple capture areas prefixes every barcode with `<library_id>_`, which doesn't
+match a `.cloupe` file's raw barcodes, and bare numeric cluster IDs (`0, 1, ...`) can be
+misread as continuous values. Step 13 (`13_loupe`) strips `<library_id>_` losslessly (even
+when `library_id` itself contains underscores), prefixes cluster IDs (`C0, C1, ...`), and
+writes ready-to-import `<library_id>_loupe_categories.csv` and `<library_id>_loupe_umap.csv`.
+
