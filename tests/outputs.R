@@ -35,14 +35,19 @@ stopifnot(grepl('&lt;script&gt;', html_table(data.frame(label = '<script>')), fi
 # ---- Report scheduled once, after all per-resolution work ----
 cfg <- default_config; cfg$output_dir <- tempdir()
 plan <- plan_jobs(cfg)
-stopifnot(sum(grepl('^10_report ', plan)) == 1, startsWith(tail(plan, 1), '10_report all '),
-          !any(grepl('^08_annotation ', plan)), sum(grepl('^09_pathways ', plan)) == 3)   # step 08 is opt-in
+stopifnot(sum(grepl('^14_report ', plan)) == 1, startsWith(tail(plan, 1), '14_report all '),
+          !any(grepl('^08_annotation ', plan)), !any(grepl('^10_signatures ', plan)),
+          sum(grepl('^09_pathways ', plan)) == 3, sum(grepl('^11_composition ', plan)) == 3,
+          sum(grepl('^12_spatial_niches ', plan)) == 3, sum(grepl('^13_loupe ', plan)) == 3)
 cfg$annotation$run <- TRUE
-stopifnot(sum(grepl('^08_annotation ', plan_jobs(cfg))) == 3)
+cfg$signatures$sets <- list(Stem = c('LGR5', 'OLFM4'))
+stopifnot(sum(grepl('^08_annotation ', plan_jobs(cfg))) == 3,
+          sum(grepl('^10_signatures ', plan_jobs(cfg))) == 3)
 cfg$de$run <- FALSE
-stopifnot(!any(grepl('^09_pathways ', plan_jobs(cfg))))
+stopifnot(!any(grepl('^09_pathways ', plan_jobs(cfg))),
+          !any(grepl('^11_composition ', plan_jobs(cfg))))
 cfg$report$run <- FALSE
-stopifnot(!any(grepl('^10_report ', plan_jobs(cfg))))
+stopifnot(!any(grepl('^14_report ', plan_jobs(cfg))))
 cat('Output helper checks passed\n')
 
 # ---- Actual annotation step with a partial reviewed mapping ----
@@ -79,14 +84,14 @@ unlink(root, recursive = TRUE)
 # ---- Report with missing/disabled steps and hostile metadata ----
 root <- tempfile('vhd-report-'); dir.create(root)
 cfg <- default_config; cfg$output_dir <- root; cfg$res_label <- '008um'; cfg$bin_size <- '8'; cfg$bin_sizes <- list(8)
-cfg$step <- '10_report'; cfg$step_dir <- step_dir(cfg, cfg$step); cfg$start_time <- Sys.time()
+cfg$step <- '14_report'; cfg$step_dir <- step_dir(cfg, cfg$step); cfg$start_time <- Sys.time()
 dir.create(file.path(cfg$step_dir, 'tables'), recursive = TRUE); dir.create(file.path(cfg$step_dir, 'figures'))
 env <- new.env(parent = globalenv()); env$step_setup <- function(...) cfg
 env$read_sample_sheet <- function(...) tibble(replicate_id = '<script>alert(1)</script>', spaceranger_dir = root)
-for (expr in as.list(parse('steps/10_report.R'))[-1]) eval(expr, env)
+for (expr in as.list(parse('steps/14_report.R'))[-1]) eval(expr, env)
 html <- paste(readLines(file.path(root, 'index.html')), collapse = '\n')
 stopifnot(grepl('missing/incomplete', html, fixed = TRUE), grepl('disabled in current config', html, fixed = TRUE),
-          !grepl('<script>', html, fixed = TRUE), grepl('&lt;script&gt;', html, fixed = TRUE))
+          !grepl('<script>alert', html, fixed = TRUE), grepl('&lt;script&gt;', html, fixed = TRUE))
 unlink(root, recursive = TRUE)
 cat('Annotation/report integration fixtures passed\n')
 

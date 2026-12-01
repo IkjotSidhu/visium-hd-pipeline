@@ -16,9 +16,9 @@ r_files <- c(list.files('R', pattern = '\\.R$', full.names = TRUE),
 for (f in r_files) parse(file = f)
 cat('Syntax check passed for', length(r_files), 'R files\n')
 
-# 2. Core suites (no Seurat dependency)
+# 2. Core suites (no Seurat dependency) and Seurat-backed suites
 core_suites <- c('tests/config_validation.R', 'tests/qc_reports.R')
-seurat_suites <- c('tests/outputs.R', 'tests/regression.R', 'tests/resolutions.R')
+seurat_suites <- c('tests/outputs.R', 'tests/regression.R', 'tests/resolutions.R', 'tests/spatial_analytics.R')
 
 run_suite <- function(script) {
   cat('==> Running', script, '\n')

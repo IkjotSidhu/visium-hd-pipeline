@@ -17,7 +17,7 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
             shellcheck r-base-core r-cran-tidyverse r-cran-yaml r-cran-digest \
             r-cran-jsonlite r-cran-png r-cran-matrix r-cran-patchwork \
-            r-cran-ggrepel r-cran-rcolorbrewer r-cran-scales r-cran-igraph
+            r-cran-ggrepel r-cran-rcolorbrewer r-cran-scales r-cran-igraph r-cran-rann
 
       - name: Cache Posit binary R library (Seurat)
         uses: actions/cache@v4
@@ -52,7 +52,7 @@ jobs:
           cp config_template.yaml "$TMP_PROJ/config.yaml"
           sed -i 's|metadata/sample_sheet.csv|samples.csv|' "$TMP_PROJ/config.yaml"
           bash run_pipeline.sh "$TMP_PROJ/config.yaml" -c
-          bash run_pipeline.sh "$TMP_PROJ/config.yaml" -n -r 8 -s 02-04
+          bash run_pipeline.sh "$TMP_PROJ/config.yaml" -n -r 8 -s 02-14
           rm -rf "$TMP_PROJ"
 
       - name: Run R regression test suite
